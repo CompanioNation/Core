@@ -44,7 +44,31 @@ Rules:
 
 ## Unreleased
 
-### Changed — the nightly job checks the single maintenance flag, not the cutover gate
+### Fixed - the CompanioNita glyph on CompanioNitasCorner was squashed out of shape
+
+The icon rendered as an 80x140 box around a 128x128 (square) PNG, so it looked horizontally
+compressed and vertically stretched. Two independent causes stacked:
+
+- The markup carries `width="80" height="80"` presentational attributes, and the component's
+  scoped CSS only overrode the height, so the width stayed pinned at **80px**.
+- `height: 5em` on an `<img>` resolves `em` against the **inherited font-size of the parent
+  `<h3>`** (~28px), not against 16px, so 5em is **~140px**, not 80px.
+
+The fix adds `width: auto` and `object-fit: contain` to `Pages/CompanioNitasCorner.razor.css`,
+which is what the other three copies of this class (`Home`, `AdviceOfTheDay`, `Contact`) already
+do. The glyph now renders square at its intended 5em.
+
+**Verify:** open `/CompanioNitasCorner` (and `/CompanioNitasCorner/1`) and confirm the glyph is
+round rather than egg-shaped; in DevTools the computed `width` and `height` are equal. The image
+file itself is 128x128, so any non-square rendered box is the bug.
+**Risk:** scoped CSS for one page only; no other `.companionita-icon` copy changed. `Contact`'s
+copy still lacks `width: auto` but is correct today because its parent is a plain `<div>` (16px
+font-size), so 5em is 80px and matches the attribute; it would distort if that container ever
+gained a larger font-size.
+**Files:** `Core\CompanioNationPWA\Pages\CompanioNitasCorner.razor.css`, `Core\CHANGELOG.md`
+**Commit:** pending
+
+### Changed
 
 The entry below had the job watch `CutoverState` (the promotion's user-facing gate). That made two
 independent ideas of "busy" and forced the job to infer a promotion's intent from a UI flag. Both

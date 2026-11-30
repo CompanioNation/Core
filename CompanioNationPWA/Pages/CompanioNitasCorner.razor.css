@@ -1,5 +1,10 @@
 ﻿.companionita-icon {
+    /* `em` here resolves against the parent <h3> font-size, not 16px, and the
+       markup's width="80" would otherwise pin the width to 80px — a square box
+       needs width:auto or the 128x128 glyph is squashed. */
+    width: auto;
     height: 5em;
+    object-fit: contain;
 }
 
 /* Page title + subtitle — editorial serif to match the advice content */
