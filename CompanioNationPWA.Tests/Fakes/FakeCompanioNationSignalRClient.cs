@@ -23,6 +23,11 @@ public class FakeCompanioNationSignalRClient : ICompanioNationSignalRClient
     /// <summary>Raises <see cref="OnCutoverChanged"/> so tests can drive the overlay.</summary>
     public void RaiseCutoverChanged(bool active, string message) => OnCutoverChanged?.Invoke(active, message);
 
+    public event Action<string>? OnDatabaseUpdate;
+
+    /// <summary>Raises <see cref="OnDatabaseUpdate"/> so tests can drive the schema notice.</summary>
+    public void RaiseDatabaseUpdate(string message) => OnDatabaseUpdate?.Invoke(message);
+
     public UserDetails? CurrentUser { get; set; }
     public bool IsPrerendering { get; set; }
 

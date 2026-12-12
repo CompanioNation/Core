@@ -148,4 +148,7 @@
   <data name="MainLayout_ConfirmEmailChange" xml:space="preserve">
 	<value>Confirmar alteração de e-mail</value>
   </data>
+  <data name="MainLayout_DatabaseUpdateInProgress" xml:space="preserve">
+	<value>O CompanioNation está aplicando uma atualização do banco de dados. Este recurso estará disponível em alguns minutos.</value>
+  </data>
 </root>

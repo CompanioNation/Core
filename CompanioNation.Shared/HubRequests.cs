@@ -16,6 +16,16 @@ namespace CompanioNation.Shared
         /// Bump a specific method's floor later only when it makes an incompatible change.
         /// </summary>
         public const string MinimumClientVersion = "26.9.3.0";
+
+        // There is deliberately NO global minimum-database-version constant here. A per-build
+        // floor is an absolute literal that every schema-promoting release has to hand-bump,
+        // and any build that forgets — or that is deliberately rolled back to N after N+1 was
+        // promoted — then refuses a schema it can actually use.
+        //
+        // The database contract is expressed per METHOD instead: a method that needs newer
+        // schema starts with RequiresDatabaseUpdate(<minVersion>) and answers
+        // DatabaseUpdateInProgress (600001) until the deployed schema reaches it. That is the
+        // only gate. The startup read reports a mismatch as a breadcrumb, never a gate.
     }
 
     /// <summary>Base type carried by every hub request.</summary>

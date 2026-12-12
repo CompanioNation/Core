@@ -26,6 +26,13 @@ public interface ICompanioNationSignalRClient
     /// </summary>
     event Action<bool, string> OnCutoverChanged;
 
+    /// <summary>
+    /// Raised when a hub call reports that the database schema it needs has not been
+    /// deployed yet (<c>ErrorCodes.DatabaseUpdateInProgress</c>) — a DACPAC publish is in
+    /// flight. The message is shown to the user; it is never logged.
+    /// </summary>
+    event Action<string> OnDatabaseUpdate;
+
     bool IsPrerendering { get; }
     UserDetails? CurrentUser { get; }
 

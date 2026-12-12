@@ -47,18 +47,18 @@ namespace CompanioNationAPI
 
                 if (pushSubscription == null)
                 {
-                    Console.WriteLine("Subscription deserialized to null.");
+                    ErrorLog.LogInfo("Subscription deserialized to null.");
                     return false;
                 }
             }
             catch (ArgumentNullException ex)
             {
-                Console.WriteLine($"ArgumentNullException: {ex.Message}");
+                ErrorLog.LogInfo($"ArgumentNullException: {ex.Message}");
                 return false;
             }
             catch (JsonException ex)
             {
-                Console.WriteLine($"JsonException: {ex.Message}");
+                ErrorLog.LogInfo($"JsonException: {ex.Message}");
                 return false;
             }
 
@@ -74,7 +74,7 @@ namespace CompanioNationAPI
             }
             catch (WebPushException ex)
             {
-                Console.WriteLine($"Push notification error: {ex.Message}");
+                ErrorLog.LogInfo($"Push notification error: {ex.Message}");
 
                 // Only 404/410 mean the subscription no longer exists and the
                 // stored token should be cleared. Other failures (payload too large,

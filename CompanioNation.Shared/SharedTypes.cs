@@ -96,12 +96,22 @@ namespace CompanioNation.Shared
         // "update available" prompt and never logs/buffers/emails it.
         public const int ClientUpgradeRequired = 600000;
 
+        // Database contract error (600001, deliberately beside ClientUpgradeRequired).
+        // Returned when the DEPLOYED SCHEMA is older than the method requires — i.e. the
+        // new build is already serving but its DACPAC has not landed yet. Same shape as
+        // ClientUpgradeRequired: a first-class SOFT result carrying the "database
+        // maintenance in progress" message. It is returned to the user unconditionally
+        // whenever the version is short; the only difference is that a short version with
+        // NO update in progress also raises one error-pipeline alert, because that means a
+        // promotion should be running and is not.
+        public const int DatabaseUpdateInProgress = 600001;
+
         /// <summary>
         /// True for SOFT auth outcomes: expected user-state results (wrong credentials,
         /// expired session, throttling, email not verified, email already exists, update
-        /// required, server maintenance) that are shown to the user but must NEVER be logged,
-        /// buffered, or emailed — they are user mistakes, routine state, or a deliberate
-        /// transient (the cutover gate) rather than breakage.
+        /// required, database update in progress, server maintenance) that are shown to the
+        /// user but must NEVER be logged, buffered, or emailed — they are user mistakes,
+        /// routine state, or a deliberate transient (a promotion) rather than breakage.
         /// Everything else (exceptions, OAuth exchange/config failures, unexpected codes
         /// meaning "the feature is broken") returns false and MUST be reported through the
         /// durable error pipeline. AccountLocked is deliberately NOT soft: a lockout is
@@ -116,6 +126,7 @@ namespace CompanioNation.Shared
             OAuthEmailUnverified or
             ServiceUnavailable or
             ClientUpgradeRequired or
+            DatabaseUpdateInProgress or
             EmailSendFailed or
             UnsubscribeLinkInvalid;
     }

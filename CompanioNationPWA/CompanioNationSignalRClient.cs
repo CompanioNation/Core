@@ -62,6 +62,9 @@ namespace CompanioNationPWA
         public event Action OnUpdateAvailable;
         public event Action OnEmailVerificationRequired;
         public event Action<bool, string> OnCutoverChanged;
+        // Raised when a hub method reports that the database schema it needs has not been
+        // deployed yet (ErrorCodes.DatabaseUpdateInProgress). Carries the server's message.
+        public event Action<string> OnDatabaseUpdate;
         public async Task RequestLogin()
         {
             // During SSR prerendering, skip browser-only JS calls silently.
@@ -113,6 +116,20 @@ namespace CompanioNationPWA
             catch (Exception ex)
             {
                 Console.WriteLine($"OnCutoverChanged handler threw: {ex.Message}");
+            }
+        }
+
+        // Same discipline as RaiseCutoverChanged: a throwing UI handler must never corrupt
+        // the hub call's actual result.
+        private void RaiseDatabaseUpdate(string message)
+        {
+            try
+            {
+                OnDatabaseUpdate?.Invoke(message ?? string.Empty);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"OnDatabaseUpdate handler threw: {ex.Message}");
             }
         }
 
@@ -824,7 +841,10 @@ namespace CompanioNationPWA
         /// and the first-class soft results configured by <paramref name="options"/>:
         /// <see cref="ErrorCodes.InvalidCredentials"/> (login prompt) and
         /// <see cref="ErrorCodes.ClientUpgradeRequired"/> (update prompt).
-        /// Call sites must NOT re-check either code — those are handled here.
+        /// <see cref="ErrorCodes.ServiceUnavailable"/> (cutover overlay) and
+        /// <see cref="ErrorCodes.DatabaseUpdateInProgress"/> (schema-publish notice) are
+        /// always handled here, unconditionally.
+        /// Call sites must NOT re-check any of these codes — they are handled here.
         /// </summary>
         private async Task<ResponseWrapper<T>> InvokeHubAsync<T>(string methodName, object? request, HubInvokeOptions options = HubInvokeOptions.Default)
         {
@@ -853,6 +873,16 @@ namespace CompanioNationPWA
                     // refusing everything else, and dismissing on it made the overlay flash
                     // for about a second. Only the server's CutoverChanged(false) broadcast
                     // and a status poll that returns 200 dismiss it (see MainLayout).
+
+                    if (!result.IsSuccess && result.ErrorCode == ErrorCodes.DatabaseUpdateInProgress)
+                    {
+                        // The running build needs a schema version the deployed database does
+                        // not have yet — a DACPAC publish is still in flight. This is a
+                        // deliberate, short-lived refusal (minutes), NOT breakage: tell the
+                        // user the feature is coming shortly and never log or buffer it.
+                        RaiseDatabaseUpdate(result.Message);
+                        return result;
+                    }
 
                     if (!result.IsSuccess && result.ErrorCode == ErrorCodes.InvalidCredentials)
                     {

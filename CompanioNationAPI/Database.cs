@@ -35,8 +35,10 @@ namespace CompanioNationAPI
             }
             catch (Exception ex)
             {
-                // Log but don't throw — startup should not fail because of a warmup hiccup
-                Console.WriteLine($"Database warmup failed: {ex.Message}");
+                // Breadcrumb only — the schema check that follows logs the same failure
+                // loudly, so don't spend budgeted error-email quota here. Never throw:
+                // startup must not fail because of a warmup hiccup.
+                ErrorLog.LogInfo($"Database warmup failed: {ex.Message}");
             }
         }
 
@@ -2714,13 +2716,19 @@ namespace CompanioNationAPI
         }
 
         /// <summary>
-        /// Validates that the database schema version matches the running application
-        /// build. When <paramref name="throwOnMismatch"/> is true (production), a missing
-        /// or different stamp throws so the host can terminate startup — running against
-        /// an out-of-sync schema is unsafe. When false (dev), the mismatch is logged as a
-        /// warning so LocalDB restores from older/newer backups do not block startup.
+        /// Reads the deployed schema stamp and caches it in <see cref="DatabaseUpdateState"/> for
+        /// the hub's per-method database-version gate. A mismatch is reported, never acted on.
+        /// <para>
+        /// This NEVER throws, in any environment. Refusing to start would turn a degraded
+        /// feature into a full outage, which is exactly what the zero-downtime promotion model
+        /// exists to prevent: during a promotion production legitimately runs a new build
+        /// against the previous schema (and, after a rollback swap, the previous build against
+        /// the new one). A schema the build cannot use is reported through the durable error
+        /// pipeline and surfaced to users by the gated methods, which answer
+        /// <see cref="ErrorCodes.DatabaseUpdateInProgress"/> until the DACPAC catches up.
+        /// </para>
         /// </summary>
-        public async Task ValidateSchemaVersionOrThrowAsync(bool throwOnMismatch = true)
+        public async Task CheckSchemaVersionAsync()
         {
             string appVersion = Util.GetCurrentVersion();
             string? dbVersion;
@@ -2729,31 +2737,36 @@ namespace CompanioNationAPI
             {
                 dbVersion = await GetDbSchemaVersionAsync();
             }
-            catch (SqlException ex)
+            catch (Exception ex)
             {
-                // A missing cn_get_db_version SP/table means the deployed schema is
-                // behind this build; fail fast rather than run against it.
-                string readError = $"Database schema version could not be read (is cn_db_version deployed?): {ex.Message}";
-                if (throwOnMismatch)
-                    throw new InvalidOperationException(readError, ex);
-
-                ErrorLog.LogInfo($"WARNING: {readError} Continuing (dev mode) — the app may behave unexpectedly until the schema is republished.");
+                // A missing cn_get_db_version SP/view means the deployed schema is behind
+                // this build. This is a REAL fault, never "maintenance" — the stamp is a
+                // schema object, so it is absent only when the schema was never published.
+                // It is reported loudly, but the host still starts: an empty cached stamp
+                // makes every gated method answer DatabaseUpdateInProgress, which is a far
+                // better outcome for users than a slot that refuses to boot.
+                DatabaseUpdateState.SetCurrentVersion(null);
+                await ErrorLog.LogErrorMessage(
+                    $"Database schema version could not be read (is cn_db_version deployed?): {ex.Message} " +
+                    "Startup continues and gated methods will answer DatabaseUpdateInProgress until the DACPAC is published.");
                 return;
             }
 
-            if (string.IsNullOrWhiteSpace(dbVersion) ||
-                !string.Equals(dbVersion, appVersion, StringComparison.Ordinal))
-            {
-                string dbLabel = string.IsNullOrWhiteSpace(dbVersion) ? "(missing)" : dbVersion;
-                string mismatch = $"database schema version mismatch — app is v{appVersion}, database is v{dbLabel}.";
-                if (throwOnMismatch)
-                {
-                    string message = $"CRITICAL FAILURE: {mismatch} Refusing to start.";
-                    ErrorLog.LogErrorMessage(message);
-                    throw new InvalidOperationException(message);
-                }
+            // Cached for the per-method database-version gate: read once here, so the gate
+            // costs no database round trip per hub call.
+            DatabaseUpdateState.SetCurrentVersion(dbVersion);
 
-                ErrorLog.LogInfo($"WARNING: {mismatch} Continuing (dev mode) — the app may behave unexpectedly until the schema is republished.");
+            if (!string.Equals(dbVersion, appVersion, StringComparison.Ordinal))
+            {
+                // A breadcrumb, not an alarm, and never fatal. Build N+1 in front of schema N
+                // (and, after a rollback swap, build N in front of schema N+1) is the DESIGNED
+                // state during every promotion, so emailing here would spend the budgeted error
+                // quota on every release. The actionable alarm is the gate's own sanity check:
+                // it fires only when a caller reaches a method that needs the newer schema while
+                // no update is flagged as in progress.
+                ErrorLog.LogInfo(
+                    $"Database schema v{dbVersion ?? "(unknown)"} differs from this build v{appVersion}. " +
+                    "Gated methods answer DatabaseUpdateInProgress until they agree.");
             }
         }
 

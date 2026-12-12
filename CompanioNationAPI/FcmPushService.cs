@@ -110,14 +110,18 @@ public class FcmPushService : IPushService
             ex.MessagingErrorCode == MessagingErrorCode.SenderIdMismatch)
         {
             // Token is invalid/unregistered — caller should clear it.
-            Console.WriteLine($"FCM token invalid/unregistered: {ex.Message}");
+            await ErrorLog.LogInfo($"FCM token invalid/unregistered: {ex.Message}");
             return false;
+        }
+        catch (FirebaseMessagingException ex) when (ex.MessagingErrorCode == MessagingErrorCode.ThirdPartyAuthError)
+        {
+            await ErrorLog.LogErrorException(ex, "FCM third-party authentication failed; check the push provider credentials.");
+            return true;
         }
         catch (FirebaseMessagingException ex)
         {
-            // Transient/payload/config errors (Unavailable, Internal, QuotaExceeded,
-            // ThirdPartyAuthError, etc.) must NOT invalidate a valid token.
-            Console.WriteLine($"FCM push notification error (transient): {ex.MessagingErrorCode} — {ex.Message}");
+            // Other per-notification failures must not invalidate a valid token.
+            await ErrorLog.LogInfo($"FCM push notification error: {ex.MessagingErrorCode} — {ex.Message}");
             return true;
         }
     }

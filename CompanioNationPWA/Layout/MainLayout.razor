@@ -128,10 +128,43 @@
 
     bool showUpdateToast = false;
 
+    // The database-update notice is informational only: the build is new but its DACPAC has
+    // not landed yet, so the attempted feature is temporarily unavailable. Refreshing does
+    // not help, hence no refresh button. It auto-clears so a user who walks away is not left
+    // with a stale banner; the notice id makes a repeat event extend rather than stack.
+    bool showDbUpdateNotice = false;
+    int _dbUpdateNoticeId;
+    bool _disposed;
+
     private async void OnUpdateAvailable()
     {
         showUpdateToast = true;
         await InvokeAsync(StateHasChanged);
+    }
+
+    private async void OnDatabaseUpdate(string _)
+    {
+        // This is an event handler (async void) that then WAITS 90 seconds, so it must never
+        // let an exception escape: the layout can be disposed mid-wait, and an unhandled throw
+        // here takes the whole WASM client down instead of dismissing a stale notice.
+        try
+        {
+            int noticeId = ++_dbUpdateNoticeId;
+            showDbUpdateNotice = true;
+            await InvokeAsync(StateHasChanged);
+
+            await Task.Delay(TimeSpan.FromSeconds(90));
+            if (_disposed || noticeId != _dbUpdateNoticeId)
+                return;
+
+            showDbUpdateNotice = false;
+            await InvokeAsync(StateHasChanged);
+        }
+        catch (Exception ex)
+        {
+            // Cosmetic only: at worst the notice stays until the next 600001 re-arms it.
+            Console.WriteLine($"[DBUpdate] notice handling ended early: {ex.Message}");
+        }
     }
 
     private async void OnEmailVerificationRequired()
@@ -172,6 +205,7 @@
             SignalRClient.OnSubscriptionRequested += DoShowSubscribe;
             SignalRClient.OnStateHasChanged += UpdateState;
             SignalRClient.OnUpdateAvailable += OnUpdateAvailable;
+            SignalRClient.OnDatabaseUpdate += OnDatabaseUpdate;
             SignalRClient.OnEmailVerificationRequired += OnEmailVerificationRequired;
             SignalRClient.OnHubDisconnected += OnHubDisconnectedForCutover;
             SignalRClient.OnHubConnected += OnHubConnectedForCutover;
@@ -732,6 +766,7 @@
     // Dispose the .NET object reference when the component is disposed
     public void Dispose()
     {
+        _disposed = true;
         NavManager.LocationChanged -= OnLocationChanged;
 
         _cutoverPollCts?.Cancel();
@@ -749,6 +784,7 @@
             SignalRClient.OnCutoverChanged -= OnCutoverChangedForCutover;
             SignalRClient.OnStateHasChanged -= UpdateState;
             SignalRClient.OnUpdateAvailable -= OnUpdateAvailable;
+            SignalRClient.OnDatabaseUpdate -= OnDatabaseUpdate;
             SignalRClient.OnEmailVerificationRequired -= OnEmailVerificationRequired;
 
             if (_componentHubConnectedHandler is not null)
@@ -1606,6 +1642,16 @@
                 <div class="progress-bar progress-bar-striped progress-bar-animated" role="progressbar" aria-label="@Loc["MainLayout_PreparingUpdate"]" aria-valuenow="100" aria-valuemin="0" aria-valuemax="100" style="width: 100%"></div>
             </div>
             <span class="update-toast-phase">@Loc["MainLayout_PreparingUpdate"]</span>
+        </div>
+    </div>
+}
+
+@if (showDbUpdateNotice)
+{
+    <div class="update-toast cn-db-update-toast" role="status" aria-live="polite">
+        <div class="update-toast-prompt">
+            <span>@Loc["MainLayout_DatabaseUpdateInProgress"]</span>
+            <button class="update-toast-dismiss" @onclick="() => { showDbUpdateNotice = false; }">✕</button>
         </div>
     </div>
 }

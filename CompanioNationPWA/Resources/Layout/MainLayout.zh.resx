@@ -148,4 +148,7 @@
   <data name="MainLayout_ConfirmEmailChange" xml:space="preserve">
 	<value>确认更改邮箱</value>
   </data>
+  <data name="MainLayout_DatabaseUpdateInProgress" xml:space="preserve">
+	<value>CompanioNation 正在应用数据库更新。此功能将在几分钟后可用。</value>
+  </data>
 </root>

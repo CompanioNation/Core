@@ -44,6 +44,168 @@ Rules:
 
 ## Unreleased
 
+### Fixed - database gate with no declared floor
+
+A method declaring no schema floor no longer blocks or reads the database when its cached stamp is unknown. This corrects the uncommitted database-gate implementation, not a released commit. See Services Unreleased for related staging safeguards.
+
+- **Verify:** `DatabaseVersionContractTests.NoDatabaseFloorDoesNotRequireAReadableSchema`.
+- **Risk:** Per-method schema gate; methods declaring a floor remain fail-closed.
+- **Files:** `CompanioNationAPI\CompanioNationHub.cs`, `CompanioNation.Shared.Tests\DatabaseVersionContractTests.cs`.
+- **Commit:** pending.
+
+### Fixed - SQL project builds with the installed .NET 11 SDK
+
+Updated `MSBuild.Sdk.SqlProj` from 4.3.0 to 5.0.0; the previous version rejected .NET 11 even
+though the project still targets .NET 10. The Azure SQL target remains unchanged. See Services
+Unreleased for the related rollback decision work.
+
+- **Verify:** Build `CompanioNationDB.csproj` in Release with .NET 10 and .NET 11; neither build publishes the database.
+- **Risk:** DACPAC build and publish tooling; staging and production have not been changed.
+- **Files:** `CompanioNationDB\CompanioNationDB.csproj`.
+- **Commit:** pending.
+
+### Fixed - surface FCM third-party authentication failures
+
+Third-party push authentication errors now use the durable error pipeline and preserve the device
+registration; ordinary per-notification errors remain informational. This corrects the uncommitted
+logging-standardization change below. See the Services Unreleased promotion-safety entry.
+
+- **Verify:** Build `CompanioNationAPI`; inspect the `ThirdPartyAuthError` branch in `FcmPushService`.
+- **Risk:** FCM push reporting and device-token retention.
+- **Files:** `CompanioNationAPI\FcmPushService.cs`.
+- **Commit:** pending.
+
+### Changed - standardize server logging on the durable `ErrorLog` facade
+
+Business-code logging in `Core\CompanioNationAPI` mixed `Console.WriteLine` calls that Azure never
+captures with the `ErrorLog` facade that reaches blob logs / App Insights through the host
+`ILogger`. The remaining stragglers now go through the facade at `Info` level (a breadcrumb, never
+an error email), so every server-side message has one path and one level policy:
+
+- `Database.WarmupAsync` failure -> `ErrorLog.LogInfo`. Deliberately not loud: the schema check
+  that runs immediately after reports the same underlying failure as a real error, so emailing here
+  would spend budgeted error-mail quota twice for one fault.
+- `FcmPushService` invalid/unregistered tokens and transient FCM errors -> `ErrorLog.LogInfo`.
+- `PushService` null / `ArgumentNullException` / `JsonException` deserialization failures and
+  `WebPushException` outcomes -> `ErrorLog.LogInfo`.
+
+These are all soft, per-notification outcomes (an invalid token is normal device churn; a transient
+push failure is retryable), so the error-reporting policy makes them `Info`, never emailed. The
+intentional `Console`/`Trace` sites are left alone: the `ErrorLog` facade's null-logger fallback,
+the `ErrorLogImplementation` fail-safe, the startup-crash last resort in
+`Services\CompanioNationServices\Program.cs`, and the open-source `DefaultErrorLogger` /
+`DefaultEmailSender` stubs.
+
+- `Verify:` `CompanioNationAPI.csproj` builds clean; on a local F5 with the host logger attached,
+  send a push to a dead subscription (or let warmup hit a stopped LocalDB) and confirm the
+  breadcrumb lands in the App Service blob log / App Insights trace instead of only stdout.
+- `Risk:` these call sites previously produced zero durable output; the only behavioural risk is
+  volume, and each is `Info` so none consumes the 6-per-30-minutes error-email budget.
+- `Files:` `Core\CompanioNationAPI\Database.cs`, `Core\CompanioNationAPI\FcmPushService.cs`,
+  `Core\CompanioNationAPI\PushService.cs`.
+- `Commit:` pending
+
+### Fixed - audit pass over the new version-contract tooling (found by review, before any deployment)
+
+- **The startup schema read could still crash the host.** `CheckSchemaVersionAsync` documented
+itself as "never throws", but only caught `SqlException`. A missing or malformed
+`COMPANIONATION_DATABASE` connection string throws `ArgumentException` / `InvalidOperationException`
+/ `FormatException` out of `SqlConnection`/`OpenAsync` before any SQL runs, so the awaited call in
+`Program.cs` could still refuse to boot - the exact showstopper this pass set out to remove. It now
+catches `Exception`; an unreadable stamp logs loudly through the error pipeline and the host starts.
+- **A hand-bumped global database floor was removed** (`HubContract.MinimumDatabaseVersion`). It had
+to be advanced on every schema-promoting release, and it rejected the legitimate rollback state
+(old build, newer schema). The *Added* entry above is corrected accordingly;
+`DatabaseVersionContractTests` now fails if the constant is ever reintroduced.
+- **A schema mismatch no longer emails anyone.** Build-newer-than-schema (the minutes between the
+slot swap and the DACPAC publish) and schema-newer-than-build (after a rollback swap) are designed
+states, so `Database.CheckSchemaVersionAsync` reports them as a `LogInfo` breadcrumb; only an
+unreadable stamp is a loud error. The one real page remains the gate's own sanity check,
+de-duplicated by `DatabaseUpdateState.TryClaimGateAlert` (one alert per process lifetime) so a
+single stuck gate cannot eat the 6-per-30-minutes error-mail quota.
+- **The gate's cached stamp self-heals.** `RequiresDatabaseUpdate` re-reads `cn_db_version` on its
+slow path when the cached value looks too old, so an instance that never received
+`POST /api/db-update/set-active` still opens after a promotion.
+- **The update banner cannot crash the client.** `MainLayout.OnDatabaseUpdate` is an `async void`
+handler that waits 90 seconds; it now checks a `_disposed` flag set first in `Dispose()` and
+swallows its own exceptions, so navigating away mid-wait cannot throw into the WASM runtime.
+- **The diagnostic wording helper was removed.** `SchemaCompatibility.Problem` existed only to
+phrase the startup breadcrumb's log line; it is inlined into `CheckSchemaVersionAsync`, and its
+numeric-ordering tests already live in `ClientVersionTests`.
+- `Verify:` `DatabaseVersionContractTests` (4, all passing) plus `ClientVersionTests`. The banner
+path needs a live call to a method that declares a newer required schema while
+`POST /api/db-update/set-active { "active": true }` is set.
+- `Risk:` every gated method now depends on the shared helper; the boot path is diagnostic-only, so
+a genuinely wrong schema is caught by the gate and by the CI pre/post DACPAC tests rather than by a
+refused startup.
+- `Files:` `Core\CompanioNation.Shared\HubRequests.cs` (removed `SchemaCompatibility.cs`),
+`Core\CompanioNation.Shared.Tests\DatabaseVersionContractTests.cs` (renamed from
+`SchemaCompatibilityTests.cs`), `Core\CompanioNationAPI\Database.cs`,
+`Core\CompanioNationAPI\DatabaseUpdateState.cs`, `Core\CompanioNationAPI\CompanioNationHub.cs`,
+`Core\CompanioNationPWA\Layout\MainLayout.razor`.
+- `Commit:` pending
+
+### Added - version contracts on both sides of the hub, so a version gap is a soft result instead of a broken app
+
+Both sides of the hub answer a version gap with a soft result the UI can render rather than an error
+the user cannot act on, but they are declared in different places on purpose:
+
+- **server vs database — per method, never global.** A hub method that genuinely needs a newer
+  schema names the `cn_db_version` it requires; until production reaches it, the call returns
+  `DatabaseUpdateInProgress` (600001) and the client shows "database maintenance is in progress, the
+  new feature will be available in a few minutes". There is deliberately **no** global
+  `HubContract.MinimumDatabaseVersion` constant: an absolute floor has to be hand-bumped on every
+  schema-promoting release, and it also rejects the *legitimate* rollback state (old build, newer
+  schema). A database newer than the build is therefore not a fault — only a method that actually
+  needs a specific schema has a contract, and it states that contract itself.
+- **server vs client — one global floor.** `HubContract.MinimumClientVersion` (600000
+  `ClientUpgradeRequired`), because an old client bundle is a single fact about the whole app
+  rather than a per-method need.
+
+`SchemaCompatibility.Problem(databaseVersion, buildVersion)` is the shared *diagnostic*: it returns
+`$null` on an exact match and otherwise reports which side is ahead ("older than"/"newer than") for
+a log line. `ClientVersion.IsOlderThan` stays the one comparer both contracts use.
+
+That verdict is **not** a startup gate. `Database.CheckSchemaVersionAsync` (renamed from
+`ValidateSchemaVersionOrThrowAsync`; the `throwOnMismatch` parameter is gone) caches the stamp for
+the per-method checks, reports an unusable one loudly through the durable error pipeline, and lets
+the host start anyway. A build that refuses to boot is a full outage, and during a promotion the
+schema legitimately trails the build (between the slot swap and the DACPAC publish) and
+legitimately leads it (after a rollback swap), so neither direction may block startup. Combined
+with the removal of the production-only throw, the app no longer has a dev/prod split on this path.
+
+`DatabaseUpdateState` holds the database version and the update-in-progress flag in memory, so the
+check costs nothing per call and is refreshed by the promotion script through
+`POST /api/db-update/set-active`.
+
+**No existing hub method calls the check.** Everything deployed today is compatible with the
+current schema, so the tooling ships installed and unused; a future method that needs a newer
+schema adds one line (`RequiresDatabaseUpdate`). A method that is refused while no update is in
+progress logs an error, because that combination means someone must intervene by hand.
+
+- `Verify:` `SchemaCompatibilityTests` (11 tests) in `Core\CompanioNation.Shared.Tests` — including
+  one that fails if a global database floor constant is ever reintroduced. Runtime:
+  `POST /api/db-update/set-active { "active": true }`, call a method that declares a newer required
+  schema, see 600001 and the banner in `MainLayout`; clear it and the same call succeeds. Startup:
+  point the host at a database whose `cn_db_version` differs from the build and confirm it still
+  starts and logs one breadcrumb, never an error email — build-newer and build-older are both
+  designed states during a promotion.
+- `Risk:` Any gated method must use `RequiresDatabaseUpdate`; hand-rolling the comparison returns
+  the wrong code and the client will log it as a real error. The comparer is shared, so a change to
+  `ClientVersion.IsOlderThan` moves both contracts at once.
+- `Files:` `Core\CompanioNation.Shared\SchemaCompatibility.cs` (new),
+  `Core\CompanioNation.Shared.Tests\SchemaCompatibilityTests.cs` (new),
+  `Core\CompanioNation.Shared\SharedTypes.cs`, `Core\CompanioNation.Shared\HubRequests.cs`,
+  `Core\CompanioNationAPI\DatabaseUpdateState.cs` (new), `Core\CompanioNationAPI\Database.cs`,
+  `Core\CompanioNationAPI\CompanioNationHub.cs`,
+  `Core\CompanioNationPWA\CompanioNationSignalRClient.cs`,
+  `Core\CompanioNationPWA\ICompanioNationSignalRClient.cs`,
+  `Core\CompanioNationPWA\Layout\MainLayout.razor`,
+  `Core\CompanioNationPWA\Resources\Layout\MainLayout{.es,.fr,.ja,.pt,.zh}.resx`
+- `Commit:` pending
+
+Server-side counterpart (the promotion order, the operator endpoint, the schema store):
+`Services\CHANGELOG.md`, "Promotion is now zero-downtime".
 ### Fixed - the CompanioNita glyph on CompanioNitasCorner was squashed out of shape
 
 The icon rendered as an 80x140 box around a 128x128 (square) PNG, so it looked horizontally

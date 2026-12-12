@@ -389,8 +389,90 @@ namespace CompanioNationAPI
         private const string ClientUpgradeRequiredMessage =
             "A new version of CompanioNation is available. Please refresh to continue.";
 
+        // First-class SOFT result, the database mirror of ClientUpgradeRequiredMessage: the
+        // new build is already serving but its DACPAC has not landed yet. Shown to the user,
+        // never logged.
+        private const string DatabaseUpdateInProgressMessage =
+            "CompanioNation is applying a database update. This feature will be available in a few minutes.";
+
         private static bool RequiresUpgrade(HubRequest? request) =>
             ClientVersion.IsOlderThan(request?.ClientVersion, HubContract.MinimumClientVersion);
+
+        /// <summary>
+        /// Per-method CLIENT floor, layered on top of the global
+        /// <see cref="HubContract.MinimumClientVersion"/>. Pass the build version that
+        /// introduced the client behaviour this method now depends on; an older client gets
+        /// <see cref="ErrorCodes.ClientUpgradeRequired"/> and the update prompt.
+        /// </summary>
+        private static bool RequiresUpgrade(HubRequest? request, string? minimumClientVersion) =>
+            RequiresUpgrade(request) ||
+            ClientVersion.IsOlderThan(request?.ClientVersion, minimumClientVersion);
+
+        /// <summary>
+        /// Per-method DATABASE floor — the exact mirror of
+        /// <see cref="RequiresUpgrade(HubRequest, string?)"/>, comparing the deployed schema
+        /// stamp (<c>cn_db_version</c>) instead of the client's build version. Both stamps use
+        /// the same <c>yy.M.d.H</c> format, so both use
+        /// <see cref="ClientVersion.IsOlderThan"/>; there is no second comparer.
+        /// <para>
+        /// A method that depends on schema objects newer than the deployed schema must call
+        /// this BEFORE touching them and return
+        /// <see cref="ResponseWrapper{T}.Fail"/> with
+        /// <see cref="ErrorCodes.DatabaseUpdateInProgress"/> and
+        /// <see cref="DatabaseUpdateInProgressMessage"/> when it returns true. Pass the build
+        /// version that introduced the schema dependency; pass null to declare no requirement
+        /// — that is correct for every method that existed before the mechanism, because they
+        /// are compatible with every supported schema.
+        /// </para>
+        /// <para>
+        /// The cached stamp answers the steady state and the database is re-read ONLY when
+        /// that cached value already looks too old. That read is what keeps the answer correct
+        /// on a slot running more than one instance (each caches independently, so an instance
+        /// that missed the "update complete" call would otherwise refuse forever) and on an
+        /// instance that booted before the DACPAC landed. After a publish the fast path
+        /// returns and nothing is queried.
+        /// </para>
+        /// <para>
+        /// A version that is still short means an update MUST be running. When it is not, a
+        /// promotion was skipped or a slot is running an unstamped schema, so ONE alert per
+        /// distinct requirement goes through the durable error pipeline. The user still only
+        /// ever sees the same soft result.
+        /// </para>
+        /// </summary>
+        private async Task<bool> RequiresDatabaseUpdate(string? minimumDatabaseVersion)
+        {
+            if (string.IsNullOrWhiteSpace(minimumDatabaseVersion) ||
+                !ClientVersion.IsOlderThan(DatabaseUpdateState.CurrentVersion, minimumDatabaseVersion))
+                return false;
+
+            string? deployed = DatabaseUpdateState.CurrentVersion;
+            try
+            {
+                deployed = await _database.GetDbSchemaVersionAsync();
+                DatabaseUpdateState.SetCurrentVersion(deployed);
+            }
+            catch (Exception ex)
+            {
+                // Keep the cached value and keep the refusal soft: a read fault must never
+                // turn a gated method into a thrown hub method.
+                await ErrorLog.LogErrorException(ex, "Database version gate: could not re-read cn_db_version.");
+            }
+
+            if (!ClientVersion.IsOlderThan(deployed, minimumDatabaseVersion))
+                return false;
+
+            string deployedLabel = deployed ?? "(unknown)";
+            if (!DatabaseUpdateState.InProgress &&
+                DatabaseUpdateState.TryClaimGateAlert())
+            {
+                await ErrorLog.LogErrorMessage(
+                    $"Database version gate: schema v{deployedLabel} is older than the required " +
+                    $"v{minimumDatabaseVersion} but no database update is in progress. A DACPAC publish " +
+                    "is missing, or this slot is running an unstamped schema.");
+            }
+
+            return true;
+        }
 
         /// <summary>
         /// Returns the caller's current profile. A lightweight alternative to the full
