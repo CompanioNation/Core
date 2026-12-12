@@ -44,6 +44,21 @@ Rules:
 
 ## Unreleased
 
+### Fixed - update toast never strands the user on a stale build
+
+Clicking the "new version available" toast's Refresh button ran the service-worker
+activation flow, and if that flow failed (unavailable registration, a rejected
+`registration.update()`, or an install/activation timeout) the catch block showed a
+"couldn't update" message and did NOT reload — leaving the user on the stale build with
+no way forward and no error log. The refresh path now falls back to clearing the offline
+caches and reloading unconditionally, so a failed activation degrades to a plain reload
+instead of a dead end.
+
+- **Verify:** `Core\CompanioNationPWA.Tests\Js\pwa-update-flow.test.js` — "failed activation still reloads via the cache-clear fallback" and "successful activation reloads" (23 checks).
+- **Risk:** the PWA update/activation path (`refreshForUpdate` in `MainLayout.razor`, `cnActivateUpdate` in `pwa-install.js`); the success path is unchanged.
+- **Files:** `CompanioNationPWA\Layout\MainLayout.razor`, `CompanioNationPWA.Tests\Js\pwa-update-flow.test.js`.
+- **Commit:** pending.
+
 ### Fixed - database gate with no declared floor
 
 A method declaring no schema floor no longer blocks or reads the database when its cached stamp is unknown. This corrects the uncommitted database-gate implementation, not a released commit. See Services Unreleased for related staging safeguards.

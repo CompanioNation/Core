@@ -1393,12 +1393,24 @@
             if (errorUi) errorUi.style.display = 'none';
             window.location.reload();
         } catch (e) {
-            console.warn('Failed to activate the update:', e);
+            // A failed service-worker activation must never strand the user on a
+            // stale build with a dead-end "couldn't update" error. Fall back to the
+            // pre-activation behaviour: clear the offline caches so the reloaded
+            // page pulls fresh assets, then reload regardless of whether the clear
+            // succeeded.
+            console.warn('Failed to activate the update; falling back to cache-clear + reload:', e);
+            try {
+                const keys = await caches.keys();
+                await Promise.all(keys
+                    .filter((k) => k.startsWith('offline-cache-'))
+                    .map((k) => caches.delete(k)));
+                console.info('Cleared cached assets for update reload.');
+            } catch (clearError) {
+                console.warn('Failed to clear caches before update reload:', clearError);
+            }
             window._isRefreshing = false;
             _refreshInProgress = false;
-            if (progress) progress.style.display = 'none';
-            if (prompt) prompt.style.display = '';
-            if (failure) failure.style.display = '';
+            window.location.reload();
         }
     }
     window.refreshForUpdate = refreshForUpdate;

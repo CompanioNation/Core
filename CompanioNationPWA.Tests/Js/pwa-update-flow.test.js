@@ -282,24 +282,28 @@ async function main() {
         assert.ok(match, 'refresh function exists');
         const elements = Object.fromEntries(['.update-toast-prompt', '.update-toast-progress', '.update-toast-failure'].map(k => [k, { style: {} }]));
         let reloads = 0;
+        const deleted = [];
         const context = {
-            console: { warn() {} },
+            console: { warn() {}, info() {} },
             document: { querySelector: k => elements[k], getElementById: () => null },
             location: { reload() { reloads++; } },
+            caches: {
+                keys: async () => ['offline-cache-old', 'offline-cache-new', 'unrelated'],
+                delete: async k => { deleted.push(k); }
+            },
             cnActivateUpdate: async () => { throw new Error('offline'); }
         };
         context.window = context;
         vm.createContext(context);
         vm.runInContext(match[0], context);
         await context.refreshForUpdate();
-        check('failed refresh remains on the page and offers retry', () => {
-            assert.equal(reloads, 0); assert.equal(context._isRefreshing, false);
-            assert.equal(elements['.update-toast-failure'].style.display, '');
-            assert.equal(elements['.update-toast-prompt'].style.display, '');
+        check('failed activation still reloads via the cache-clear fallback', () => {
+            assert.equal(reloads, 1);
+            assert.deepEqual(deleted, ['offline-cache-old', 'offline-cache-new']);
         });
         context.cnActivateUpdate = async () => {};
         await context.refreshForUpdate();
-        check('successful retry reloads', () => assert.equal(reloads, 1));
+        check('successful activation reloads', () => assert.equal(reloads, 2));
     }
     console.log(`PWA update flow: ${checks} checks passed`);
 }
