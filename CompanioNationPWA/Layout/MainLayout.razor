@@ -25,6 +25,7 @@
     private SubscribeToCompanioNita subscribeComponent;
 
     bool isLoggedIn = false;
+    bool _loggingOut = false;
     bool _authResolved = false;
     bool _showTerms = false;
     bool _needsBasicInfo = false;
@@ -1143,6 +1144,12 @@
 
     public async Task Logout()
     {
+        // Cover the app so the transient "Loading user information..." / login box states
+        // that occur while the session is torn down are never visible.
+        _loggingOut = true;
+        StateHasChanged();
+        await Task.Yield();
+
         // SignalRClient.Logout() handles clearing the server-side push token
         // and unregistering the browser-side push subscription
         if (SignalRClient is not null)
@@ -1434,6 +1441,11 @@
    startup auth check can invalidate the token BEFORE the first content render,
    and the login popup then appears on top of the loading/placeholder overlay. *@
 <Login @ref="loginComponent" OnLoginFinished="HandleLoginFinished" />
+
+@if (_loggingOut)
+{
+    <div style="position:fixed;inset:0;z-index:2147483647;background:var(--bs-body-bg,#fff);"></div>
+}
 
 <SubscribeToCompanioNita @ref="subscribeComponent" UserEmail="@(SignalRClient?.CurrentUser?.Email ?? string.Empty)" OnSubscribeFinished="HandleSubscribeFinished" />
 

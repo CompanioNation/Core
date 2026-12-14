@@ -621,14 +621,14 @@ private enum DeleteStep { Warning, Confirm }
 
     private async Task HandleLogout()
     {
+        // MainLayout covers the screen, clears the session, then force-reloads to "/".
         if (MainLayoutInstance != null)
         {
-            MainLayoutInstance.Logout();
+            await MainLayoutInstance.Logout();
         }
         else
         {
-            // Handle the case where MainLayoutInstance is null
-            //_errorMessage = "Unable to logout. Please try again later.";
+            NavManager.NavigateTo("/", forceLoad: true);
         }
     }
 

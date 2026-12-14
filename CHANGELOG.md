@@ -44,6 +44,19 @@ Rules:
 
 ## Unreleased
 
+### Security - update validation, cryptography and application dependencies
+
+Update the .NET 10 component packages to 10.0.16 and promote patched
+`Microsoft.Bcl.Cryptography` 10.0.16 to address GHSA-rqwp-67g9-2w53 and
+GHSA-jhxf-6qff-p2jg. Update SQL client, storage and test dependencies while
+preserving the floating Components reference. See Services Unreleased for the
+corresponding full component and host package updates.
+
+- **Verify:** restore and audit the Core projects with `dotnet list package --vulnerable --include-transitive`; run the PWA, Shared and Services tests.
+- **Risk:** SqlClient 8 changes connection and pooling defaults; application startup, database access, rendering, SignalR and test discovery share these dependencies. Validate against staging before promotion.
+- **Files:** `CompanioNation.Shared\CompanioNation.Shared.csproj`, `CompanioNation.Components.Stub\CompanioNation.Components.Stub.csproj`, `CompanioNationPWA\CompanioNationPWA.csproj`, `CompanioNationAPI\CompanioNationAPI.csproj`, `CompanioNation.Shared.Tests\CompanioNation.Shared.Tests.csproj`, `CompanioNationPWA.Tests\CompanioNationPWA.Tests.csproj`, `CHANGELOG.md`.
+- **Commit:** pending.
+
 ### Fixed - update toast never strands the user on a stale build
 
 Clicking the "new version available" toast's Refresh button ran the service-worker

@@ -158,13 +158,13 @@
 
     private async Task HandleLogout()
     {
+        // MainLayout covers the screen, clears the session, then force-reloads to "/".
         if (MainLayoutInstance != null)
         {
-            MainLayoutInstance.Logout();
+            await MainLayoutInstance.Logout();
         }
         else
         {
-            // Handle the case where MainLayoutInstance is null
             _errorMessage = Loc["EnterBasicInfo_LogoutError"];
         }
     }
