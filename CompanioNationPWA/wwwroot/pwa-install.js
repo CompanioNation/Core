@@ -40,8 +40,13 @@ window.shouldShowInstallButton = function () {
 window.unregisterPush = async function () {
     if ('serviceWorker' in navigator) {
         try {
-            const registration = await navigator.serviceWorker.ready;
-            const subscription = await registration.pushManager.getSubscription();
+            // getRegistration() resolves immediately (undefined when nothing is registered).
+            // Never await navigator.serviceWorker.ready here: it never settles when service
+            // worker registration is blocked or has failed, which would hang Logout forever.
+            const registration = await navigator.serviceWorker.getRegistration();
+            const subscription = registration && registration.pushManager
+                ? await registration.pushManager.getSubscription()
+                : null;
 
             if (subscription) {
                 await subscription.unsubscribe();

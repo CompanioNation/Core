@@ -44,6 +44,31 @@ Rules:
 
 ## Unreleased
 
+### Fixed - logout hangs when service-worker registration never completes
+
+`window.unregisterPush` awaited `navigator.serviceWorker.ready`, which never resolves when
+service-worker registration is blocked or has failed (for example Playwright with service
+workers blocked). `SignalRClient.Logout()` therefore never returned and the UI never
+navigated back to the landing page. It now uses `navigator.serviceWorker.getRegistration()`,
+which resolves immediately (undefined when nothing is registered).
+
+- **Verify:** `node CompanioNationPWA.Tests\Js\push-subscription.test.js` ("unregisterPush does not wait for serviceWorker.ready", "unregisterPush unsubscribes existing subscription"); `Services\UiTests` real-app `app-tests\login.spec.ts` (logout in `beforeAll`, plus the session-restore test) via `npm run test:app` in `Services\UiTests`. See Services Unreleased.
+- **Risk:** push unsubscription on logout/delete-account in every browser; the success path (unsubscribe an existing subscription) is unchanged.
+- **Files:** `CompanioNationPWA\wwwroot\pwa-install.js`, `CompanioNationPWA.Tests\Js\push-subscription.test.js`.
+- **Commit:** pending.
+
+### Added - local-directory blob fallback for isolated UI tests
+
+When `COMPANIONATION_LOCAL_BLOB_DIR` is set, photo upload, download and delete operate on
+files in that directory instead of Azure Blob Storage. The UI test runner points it at a
+throwaway folder so profile-photo journeys never touch a live storage account. When the
+variable is unset, behavior is unchanged.
+
+- **Verify:** `Services\UiTests` real-app `app-tests\onboarding.spec.ts` (profile picture upload) via `npm run test:app` in `Services\UiTests`. See Services Unreleased.
+- **Risk:** photo upload/download/delete paths in `Database`; production never sets the variable.
+- **Files:** `CompanioNationAPI\Database.cs`.
+- **Commit:** pending.
+
 ### Security - update validation, cryptography and application dependencies
 
 Update the .NET 10 component packages to 10.0.16 and promote patched

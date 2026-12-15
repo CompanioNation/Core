@@ -101,7 +101,8 @@ function build(opts) {
         maxTouchPoints: 5,
         serviceWorker: {
             ready: opts.readyNever ? new Promise(() => { }) : Promise.resolve(opts.registration),
-            register: () => Promise.resolve(opts.registration)
+            register: () => Promise.resolve(opts.registration),
+            getRegistration: () => Promise.resolve(opts.registration)
         }
     };
     sandbox.PushManager = function () { };
@@ -216,6 +217,32 @@ async function main() {
             (w.getPushSubscriptionFailure() || '').includes('serviceWorker.ready did not resolve'),
             w.getPushSubscriptionFailure());
         check('dead service worker bounded near 10s', elapsed >= 9500 && elapsed < 15000, elapsed + 'ms');
+    }
+
+    // unregisterPush (called from Logout) must never await serviceWorker.ready: it never
+    // settles when registration is blocked/failed, which hung Logout forever.
+    {
+        const w = build({ readyNever: true });
+        const started = Date.now();
+        await Promise.race([
+            w.unregisterPush(),
+            new Promise((_, reject) => setTimeout(() => reject(new Error('unregisterPush hung')), 2000))
+        ]);
+        check('unregisterPush does not wait for serviceWorker.ready', Date.now() - started < 2000);
+    }
+
+    // An existing subscription is still unsubscribed on logout.
+    {
+        let unsubscribed = false;
+        const reg = makeRegistration({
+            getSubscription: () => ({
+                endpoint: 'https://fcm.googleapis.com/fcm/send/abc',
+                async unsubscribe() { unsubscribed = true; return true; }
+            })
+        });
+        const w = build({ registration: reg, readyNever: true });
+        await w.unregisterPush();
+        check('unregisterPush unsubscribes existing subscription', unsubscribed === true);
     }
 
     console.log('');

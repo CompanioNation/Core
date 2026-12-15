@@ -2228,10 +2228,24 @@ namespace CompanioNationAPI
 
 
 
+        /// <summary>
+        /// Optional local directory used instead of Azure Blob Storage when set. UI tests
+        /// point this at a throwaway folder so photo uploads never touch a live storage account.
+        /// </summary>
+        private static string? LocalBlobDirectory => Environment.GetEnvironmentVariable("COMPANIONATION_LOCAL_BLOB_DIR");
+
         private async Task<bool> UploadBlobToAzureAsync(Guid imageGuid, byte[] imageData)
         {
             try
             {
+                string? localDirectory = LocalBlobDirectory;
+                if (!string.IsNullOrWhiteSpace(localDirectory))
+                {
+                    Directory.CreateDirectory(localDirectory);
+                    await File.WriteAllBytesAsync(Path.Combine(localDirectory, $"{imageGuid}.jpg"), imageData);
+                    return true;
+                }
+
                 string containerName = Environment.GetEnvironmentVariable("AZURE_STORAGE_CONTAINER_NAME");
 
                 // Create a BlobServiceClient object
@@ -3537,6 +3551,14 @@ namespace CompanioNationAPI
         {
             try
             {
+                string? localDirectory = LocalBlobDirectory;
+                if (!string.IsNullOrWhiteSpace(localDirectory))
+                {
+                    string localPath = Path.Combine(localDirectory, $"{imageGuid}.jpg");
+                    if (File.Exists(localPath)) File.Delete(localPath);
+                    return true;
+                }
+
                 string containerName = Environment.GetEnvironmentVariable("AZURE_STORAGE_CONTAINER_NAME");
                     
                 // Create a BlobServiceClient object
@@ -3573,6 +3595,13 @@ namespace CompanioNationAPI
         {
             try
             {
+                string? localDirectory = LocalBlobDirectory;
+                if (!string.IsNullOrWhiteSpace(localDirectory))
+                {
+                    string localPath = Path.Combine(localDirectory, $"{imageGuid}.jpg");
+                    return File.Exists(localPath) ? await File.ReadAllBytesAsync(localPath) : null;
+                }
+
                 string containerName = Environment.GetEnvironmentVariable("AZURE_STORAGE_CONTAINER_NAME");
                 var blobServiceClient = new BlobServiceClient(Environment.GetEnvironmentVariable("AZURE_STORAGE_CONNECTION_STRING"));
                 var containerClient = blobServiceClient.GetBlobContainerClient(containerName);
