@@ -44,6 +44,18 @@ Rules:
 
 ## Unreleased
 
+### Added - background tab-cache preloading and in-flight cache writes
+
+Two mechanisms keep every tab's cache warm without requiring the user to sit on the tab:
+
+- `TabCachePreloader` runs once at startup (after the SignalR handshake resolves) and preloads Home threads, Find filter badges, Messages conversations, Link users, CompanioNitasCorner page 0, and Settings images/linked-users/badges in parallel. Best-effort; every failure is swallowed.
+- `InFlightCacheWriter` guarantees a cache write completes even when the user navigates away before the hub call finishes. The fetch + write run as a standalone async operation that is not tied to the component lifecycle, so a mid-search navigation still populates the cache. Wired into `FindCompanion`, `Messages`, `Home`, `Link`, `CompanioNitasCorner` (public scope), and `Settings`.
+
+- `Verify:` `CompanioNationPWA.Tests` (92 passed). Manually: log in and open each tab immediately — cached data renders before the live call completes; start a `FindCompanion` search, navigate away before it finishes, then return — the results are cached.
+- `Risk:` every `TabDataCache` consumer's fetch path now routes through `InFlightCacheWriter.WriteAsync`, so a fetch that used to throw at the call site is now swallowed and returns `null`. The startup preloader fires six parallel preload tasks (seven distinct hub reads total) right after the handshake, adding read load on startup; `GetLinkedUsersAsync` is fetched once and written to both the Link and Settings cache keys so no endpoint is hit twice.
+- `Files:` `CompanioNationPWA/Services/TabCachePreloader.cs` (new), `CompanioNationPWA/Services/InFlightCacheWriter.cs` (new), `CompanioNationPWA/Program.cs`, `CompanioNationPWA/Layout/MainLayout.razor`, `CompanioNationPWA/Pages/{FindCompanion,Messages,Home,Link,CompanioNitasCorner,Settings}.razor`, `CompanioNationPWA.Tests/UiTestBase.cs`, `CompanioNationAPI/Program.cs` (SSR host DI registration).
+- `Commit:` pending
+
 ### Fixed - offline cache review issues (SSR DI, selection races, storage fallback, language scope, cache scoping)
 
 Fixed the issues found in the tab-cache review:

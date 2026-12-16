@@ -3,6 +3,7 @@
 @inject IJSRuntime JSRuntime
 @inject IStringLocalizer<Messages> Loc
 @inject CompanioNationPWA.Services.TabDataCache Cache
+@inject CompanioNationPWA.Services.InFlightCacheWriter InFlightCacheWriter
 
 
 
@@ -480,10 +481,14 @@
     private async Task GetConversationList() 
     {
         _conversationsLoadFailed = false;
-        List<UserConversation>? result = await SignalRClient.GetUserConversationsAsync();
+
+        // Use InFlightCacheWriter to guarantee cache write completes even if user navigates away
+        var result = await InFlightCacheWriter.WriteAsync<List<UserConversation>>(
+            ConversationsCacheKey,
+            async ct => await SignalRClient.GetUserConversationsAsync());
+
         if (result != null) {
             _conversations = result;
-            await Cache.SetAsync(ConversationsCacheKey, result);
         } else if (_conversations.Count == 0) {
             // Only surface the error when there is no cached list to show instead.
             _conversationsLoadFailed = true;

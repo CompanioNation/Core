@@ -8,6 +8,7 @@
 @inject NavigationManager NavManager
 @inject IStringLocalizer<FindCompanion> Loc
 @inject CompanioNationPWA.Services.TabDataCache Cache
+@inject CompanioNationPWA.Services.InFlightCacheWriter InFlightCacheWriter
 
 @{
     RenderFragment<Companion> CompanionCard = companion => @<div class="result-item">
@@ -356,62 +357,78 @@
 
         await SaveSearchCriteria();
 
-        // Fetch companions using SignalR client
-        var companions = await SignalRClient.FindCompanionsAsync(
-            _cisMale,
-            _cisFemale,
-            _other,
-            _transMale,
-            _transFemale,
-            _selectedCities,
-            _ageFrom,
-            _ageTo,
-            _showIgnoredUsers,
-            _selectedBadgeIds
-        );
+        // Use InFlightCacheWriter to guarantee cache write completes even if user navigates away
+        var cacheKey = ResultsCacheKey;
+        var fetchTask = InFlightCacheWriter.WriteAsync<FindResultsCache>(
+            cacheKey,
+            async ct =>
+            {
+                // Fetch companions using SignalR client
+                var companions = await SignalRClient.FindCompanionsAsync(
+                    _cisMale,
+                    _cisFemale,
+                    _other,
+                    _transMale,
+                    _transFemale,
+                    _selectedCities,
+                    _ageFrom,
+                    _ageTo,
+                    _showIgnoredUsers,
+                    _selectedBadgeIds
+                );
 
-        if (companions == null)
+                if (companions == null)
+                {
+                    // Offline / failed search: keep the cached (or previous) results on screen.
+                    return null;
+                }
+
+                // When the local area has few results, automatically widen the range so the
+                // page is useful on a small user base while still clearly separating the
+                // local matches from the expanded-range matches below.
+                List<Companion> expandedCompanions;
+                if (companions.Count < LocalResultThreshold)
+                {
+                    var expanded = await SignalRClient.FindCompanionsAsync(
+                        _cisMale,
+                        _cisFemale,
+                        _other,
+                        _transMale,
+                        _transFemale,
+                        new List<int>(),
+                        _ageFrom,
+                        _ageTo,
+                        _showIgnoredUsers,
+                        _selectedBadgeIds
+                    );
+
+                    var localIds = companions.Select(c => c.UserId).ToHashSet();
+                    expandedCompanions = expanded == null
+                        ? new List<Companion>()
+                        : expanded.Where(c => !localIds.Contains(c.UserId)).ToList();
+                }
+                else
+                {
+                    expandedCompanions = new List<Companion>();
+                }
+
+                return new FindResultsCache
+                {
+                    Companions = companions,
+                    Expanded = expandedCompanions,
+                };
+            });
+
+        // InFlightCacheWriter already wrote the cache (even if this component was
+        // disposed mid-search). Apply the results to the UI.
+        var result = await fetchTask;
+        if (result != null)
         {
-            // Offline / failed search: keep the cached (or previous) results on screen.
-            _isSearching = false;
-            StateHasChanged();
-            return;
+            _companions = result.Companions;
+            _expandedCompanions = result.Expanded;
+            InitializeResultIndices(_companions);
+            InitializeResultIndices(_expandedCompanions);
         }
-
-        _companions = companions;
-
-        // When the local area has few results, automatically widen the range so the
-        // page is useful on a small user base while still clearly separating the
-        // local matches from the expanded-range matches below.
-        if (_companions.Count < LocalResultThreshold)
-        {
-            var expanded = await SignalRClient.FindCompanionsAsync(
-                _cisMale,
-                _cisFemale,
-                _other,
-                _transMale,
-                _transFemale,
-                new List<int>(),
-                _ageFrom,
-                _ageTo,
-                _showIgnoredUsers,
-                _selectedBadgeIds
-            );
-
-            var localIds = _companions.Select(c => c.UserId).ToHashSet();
-            _expandedCompanions = expanded == null
-                ? new List<Companion>()
-                : expanded.Where(c => !localIds.Contains(c.UserId)).ToList();
-        }
-        else
-        {
-            _expandedCompanions = new List<Companion>();
-        }
-
-        InitializeResultIndices(_companions);
-        InitializeResultIndices(_expandedCompanions);
-
-        await SaveResultsToCacheAsync();
 
         _isSearching = false; // Set searching state to false after the search completes
         StateHasChanged();

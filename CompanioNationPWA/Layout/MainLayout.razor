@@ -4,6 +4,7 @@
 @inject NavigationManager NavManager
 @inject HttpClient Http
 @inject IStringLocalizer<MainLayout> Loc
+@inject CompanioNationPWA.Services.TabCachePreloader TabCachePreloader
 @implements IDisposable
 @using CompanioNation.Shared
 @using CompanioNationPWA.Components
@@ -348,6 +349,11 @@
 
             // ── Maintenance polling ──
             _ = RunCutoverPollingAsync();
+
+            // ── Background cache preload ──
+            // Preload all tab caches in parallel after the handshake resolves.
+            // Fire-and-forget: failures are swallowed inside the preloader.
+            _ = TabCachePreloader.PreloadAllAsync();
         }
     }
 

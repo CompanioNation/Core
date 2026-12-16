@@ -5,6 +5,7 @@
 @inject HttpClient Http
 @inject IStringLocalizer<Settings> Loc
 @inject CompanioNationPWA.Services.TabDataCache Cache
+@inject CompanioNationPWA.Services.InFlightCacheWriter InFlightCacheWriter
 @using CompanioNation.Shared
 @using CompanioNationPWA.CitySelect
 @using System.Text.Json
@@ -818,21 +819,27 @@ private enum DeleteStep { Warning, Confirm }
 
     private async Task LoadUserImages()
     {
-        var images = await SignalRClient.GetUserImagesAsync();
+        // Use InFlightCacheWriter to guarantee cache write completes even if user navigates away
+        var images = await InFlightCacheWriter.WriteAsync<List<UserImage>>(
+            ImagesCacheKey,
+            async ct => await SignalRClient.GetUserImagesAsync());
+
         if (images != null)
         {
             _userImages = images
                 .OrderByDescending(i => i.DateCreated)
                 .ToList();
-            await Cache.SetAsync(ImagesCacheKey, _userImages);
         }
     }
 
     private async Task LoadReviewsAboutMe()
     {
-        var linkedUsers = await SignalRClient.GetLinkedUsersAsync();
+        // Use InFlightCacheWriter to guarantee cache write completes even if user navigates away
+        var linkedUsers = await InFlightCacheWriter.WriteAsync<List<LinkedUser>>(
+            LinkedUsersCacheKey,
+            async ct => await SignalRClient.GetLinkedUsersAsync());
+
         if (linkedUsers == null) return; // Keep cached reviews when the call fails.
-        await Cache.SetAsync(LinkedUsersCacheKey, linkedUsers);
         _reviewsAboutMe = linkedUsers
             .Where(u => !string.IsNullOrWhiteSpace(u.TheirReview))
             .ToList();
@@ -851,11 +858,14 @@ private enum DeleteStep { Warning, Confirm }
                 return;
             }
 
+            // Use InFlightCacheWriter to guarantee cache write completes even if user navigates away
             var result = await SignalRClient.GetUserBadgesAsync(badgeUser.UserId);
             if (result.IsSuccess && result.Data != null)
             {
                 _myBadges = result.Data;
-                await Cache.SetAsync(BadgesCacheKey, result.Data);
+                await InFlightCacheWriter.WriteAsync<List<EventBadge>>(
+                    BadgesCacheKey,
+                    async ct => result.Data);
             }
             // On failure keep the cached badges already on screen.
         }

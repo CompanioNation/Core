@@ -29,6 +29,8 @@ public abstract class UiTestBase : IDisposable
         Context.Services.AddSingleton<ICompanioNationSignalRClient>(SignalRClient);
         Context.Services.AddSingleton<CultureService>();
         Context.Services.AddSingleton<TabDataCache>();
+        Context.Services.AddSingleton<InFlightCacheWriter>();
+        Context.Services.AddSingleton<TabCachePreloader>();
 
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>

@@ -70,6 +70,8 @@ builder.Services.Configure<RequestLocalizationOptions>(options =>
 });
 builder.Services.AddScoped<ICompanioNationSignalRClient, CompanioNationSignalRClient>();
 builder.Services.AddScoped<TabDataCache>();
+builder.Services.AddScoped<TabCachePreloader>();
+builder.Services.AddScoped<InFlightCacheWriter>();
 builder.Services.AddScoped<CultureService>();
 builder.Services.AddHttpClient(); // For SSR prerendering HTTP calls to local API endpoints
 builder.Services.AddScoped(sp => sp.GetRequiredService<IHttpClientFactory>().CreateClient());

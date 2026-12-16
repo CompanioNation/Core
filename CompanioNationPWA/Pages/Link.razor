@@ -7,6 +7,7 @@
 @inject NavigationManager NavigationManager
 @inject IStringLocalizer<Link> Loc
 @inject CompanioNationPWA.Services.TabDataCache Cache
+@inject CompanioNationPWA.Services.InFlightCacheWriter InFlightCacheWriter
 
 @if (_incomingLinkResult != null)
 {
@@ -516,11 +517,15 @@ else
         {
             _loadError = "";
             _isLoadingLinkedUsers = _linkedUsers == null;
-            var result = await SignalRClient.GetLinkedUsersAsync();
+
+            // Use InFlightCacheWriter to guarantee cache write completes even if user navigates away
+            var result = await InFlightCacheWriter.WriteAsync<List<LinkedUser>>(
+                LinkedUsersCacheKey,
+                async ct => await SignalRClient.GetLinkedUsersAsync());
+
             if (result != null)
             {
                 ApplyLinkedUsers(result);
-                await Cache.SetAsync(LinkedUsersCacheKey, result);
             }
             else if (_linkedUsers == null)
             {

@@ -3,6 +3,7 @@
 @inject ICompanioNationSignalRClient? SignalRClient
 @inject IStringLocalizer<Home> Loc
 @inject CompanioNationPWA.Services.TabDataCache Cache
+@inject CompanioNationPWA.Services.InFlightCacheWriter InFlightCacheWriter
 @implements IDisposable
 @using CompanioNation.Shared
 
@@ -212,8 +213,11 @@
             await ScrollThreadToBottomAsync();
         }
 
-        // Refresh from the server. Null means the call failed (offline) — keep the cached view.
-        var threads = await SignalRClient.GetAdviceThreadsAsync();
+        // Refresh from the server using InFlightCacheWriter to guarantee cache write completes.
+        var threads = await InFlightCacheWriter.WriteAsync<List<AdviceThread>>(
+            ThreadsCacheKey,
+            async ct => await SignalRClient.GetAdviceThreadsAsync());
+
         if (threads is null)
         {
             if (!showingCache)
@@ -225,7 +229,6 @@
         }
 
         _threads = threads;
-        await Cache.SetAsync(ThreadsCacheKey, threads);
 
         // Resume the last active thread across refreshes; otherwise start a new one.
         if (saved != 0 && threads.Any(t => t.ThreadId == saved))
@@ -254,13 +257,16 @@
         _isLoadingExchanges = false;
 
         await SignalRClient.SaveActiveThreadIdAsync(id);
-        var threads = await SignalRClient.GetAdviceThreadsAsync();
+        var threads = await InFlightCacheWriter.WriteAsync<List<AdviceThread>>(
+            ThreadsCacheKey,
+            async ct => await SignalRClient.GetAdviceThreadsAsync());
         if (threads is not null)
         {
             _threads = threads;
-            await Cache.SetAsync(ThreadsCacheKey, threads);
         }
-        await Cache.SetAsync(ExchangesCacheKey(id), _exchanges);
+        await InFlightCacheWriter.WriteAsync<List<AdviceExchange>>(
+            ExchangesCacheKey(id),
+            async ct => _exchanges);
         StateHasChanged();
     }
 
@@ -288,12 +294,15 @@
             if (loadId != _threadLoadId) return;
         }
 
-        var fresh = await SignalRClient.GetAdviceExchangesAsync(threadId);
+        // Use InFlightCacheWriter to guarantee cache write completes even if user navigates away
+        var fresh = await InFlightCacheWriter.WriteAsync<List<AdviceExchange>>(
+            ExchangesCacheKey(threadId),
+            async ct => await SignalRClient.GetAdviceExchangesAsync(threadId));
+
         if (loadId != _threadLoadId) return;
         if (fresh is not null)
         {
             _exchanges = fresh;
-            await Cache.SetAsync(ExchangesCacheKey(threadId), fresh);
             if (loadId != _threadLoadId) return;
         }
         else if (cached is null)

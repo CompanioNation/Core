@@ -4,6 +4,7 @@
 @inject HttpClient Http
 @inject IStringLocalizer<CompanioNitasCorner> Loc
 @inject CompanioNationPWA.Services.TabDataCache Cache
+@inject CompanioNationPWA.Services.InFlightCacheWriter InFlightCacheWriter
 @using CompanioNation.Shared
 @using CompanioNationPWA.Services
 @using System.Net.Http.Json
@@ -160,10 +161,14 @@
 
                 if (adviceId.HasValue)
                 {
-                    CompanioNitaAdvice? advice = await SignalRClient.GetCompanionitaAdviceById(adviceId.Value);
+                    // Use InFlightCacheWriter to guarantee cache write completes even if user navigates away
+                    var advice = await InFlightCacheWriter.WriteAsync<CompanioNitaAdvice>(
+                        AdviceItemCacheKey(adviceId.Value),
+                        async ct => await SignalRClient.GetCompanionitaAdviceById(adviceId.Value),
+                        sharedPublic: true);
+
                     if (advice != null)
                     {
-                        await Cache.SetPublicAsync(AdviceItemCacheKey(advice.AdviceId), advice);
                         ShowAdvice(advice);
                     }
                 }
@@ -194,7 +199,13 @@
         try
         {
             int requestedPage = currentPage;
-            List<CompanioNitaAdvice>? newAdvice = await SignalRClient.GetCompanionitaAdvice(requestedPage * pageSize, pageSize);
+
+            // Use InFlightCacheWriter to guarantee cache write completes even if user navigates away
+            List<CompanioNitaAdvice>? newAdvice = await InFlightCacheWriter.WriteAsync<List<CompanioNitaAdvice>>(
+                AdviceListCacheKey(requestedPage),
+                async ct => await SignalRClient.GetCompanionitaAdvice(requestedPage * pageSize, pageSize),
+                sharedPublic: true);
+
             if (newAdvice == null) {
                 if (adviceList == null)
                 {
@@ -226,11 +237,6 @@
                 canGoBack = requestedPage > 0;
                 canGoForward = true;
                 adviceList = newAdvice;
-            }
-
-            if (newAdvice.Count > 0)
-            {
-                await Cache.SetPublicAsync(AdviceListCacheKey(requestedPage), newAdvice);
             }
         }
         catch (Exception ex)
