@@ -905,6 +905,42 @@ namespace CompanioNation.Shared
         public DateTime GeneratedAtUtc { get; set; }
     }
 
+    /// <summary>
+    /// Classification of an outbound email. <see cref="System"/> mail is internal/operational
+    /// (error reports, maintenance reports, admin notices) and may be combined into one summary
+    /// message by the email queue daemon; <see cref="UserFacing"/> mail goes to users individually.
+    /// </summary>
+    public enum EmailMessageKind
+    {
+        UserFacing = 0,
+        System = 1
+    }
+
+    /// <summary>Lifecycle state of a row in the outbound email queue.</summary>
+    public enum EmailQueueStatus
+    {
+        Pending = 0,
+        Sent = 1,
+        DeadLettered = 2
+    }
+
+    /// <summary>One outbound email queue row as shown in the admin Email Queue view.</summary>
+    public class QueuedEmailInfo
+    {
+        public long EmailId { get; set; }
+        public string Recipient { get; set; } = string.Empty;
+        public string Subject { get; set; } = string.Empty;
+        public EmailMessageKind Kind { get; set; }
+        public EmailQueueStatus Status { get; set; }
+        public int AttemptCount { get; set; }
+        public string? LastError { get; set; }
+        public DateTime DateCreated { get; set; }
+        public DateTime? DateSent { get; set; }
+        public DateTime NextAttemptAt { get; set; }
+        public string BodyText { get; set; } = string.Empty;
+        public bool HasHtml { get; set; }
+    }
+
     public class MinimumAgeAttribute : ValidationAttribute
     {
         private readonly int _minimumAge;

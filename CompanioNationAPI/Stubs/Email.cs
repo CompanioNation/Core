@@ -44,10 +44,10 @@ public static class Email
     /// Sends an ADMIN/operational alert (error reports, maintenance summaries, fallback
     /// notices, feedback) with NO unsubscribe footer/header and no opt-out gating. Defaults
     /// to the configured <see cref="AdminAddress"/>; pass <paramref name="to"/> to target a
-    /// different operational mailbox (e.g. feedback@).
+    /// different operational mailbox (e.g. feedback@). Tagged <see cref="EmailMessageKind.System"/>.
     /// </summary>
     public static Task<bool> SendAdminEmailAsync(string subject, string textBody, string htmlBody, string? to = null)
-        => Implementation.SendEmailAsync(string.IsNullOrWhiteSpace(to) ? AdminAddress : to.Trim(), subject, textBody, htmlBody);
+        => Implementation.SendEmailAsync(string.IsNullOrWhiteSpace(to) ? AdminAddress : to.Trim(), subject, textBody, htmlBody, kind: EmailMessageKind.System);
 
     /// <summary>
     /// Sends an OPTIONAL (non-essential) USER-FACING email with an HTML and plain-text body.
@@ -82,12 +82,17 @@ public static class Email
             subject,
             AppendTextFooter(textBody, token),
             AppendHtmlFooter(htmlBody, token),
-            BuildUnsubscribeHeaders(token));
+            BuildUnsubscribeHeaders(token),
+            EmailMessageKind.UserFacing);
     }
 
+    /// <summary>
+    /// Sends a plain-text-only INTERNAL message (the error pipeline and the admin email test).
+    /// Tagged <see cref="EmailMessageKind.System"/>.
+    /// </summary>
     public static Task<bool> SendTextEmailAsync(string to, string subject, string textBody)
     {
-        return Implementation.SendTextEmailAsync(to, subject, textBody);
+        return Implementation.SendTextEmailAsync(to, subject, textBody, EmailMessageKind.System);
     }
 
     private static string AppendTextFooter(string textBody, string? token)
@@ -135,21 +140,21 @@ public static class Email
 /// </summary>
 public interface IEmailSender
 {
-    Task<bool> SendEmailAsync(string to, string subject, string textBody, string htmlBody, IReadOnlyDictionary<string, string>? headers = null);
-    Task<bool> SendTextEmailAsync(string to, string subject, string textBody);
+    Task<bool> SendEmailAsync(string to, string subject, string textBody, string htmlBody, IReadOnlyDictionary<string, string>? headers = null, EmailMessageKind kind = EmailMessageKind.UserFacing);
+    Task<bool> SendTextEmailAsync(string to, string subject, string textBody, EmailMessageKind kind = EmailMessageKind.UserFacing);
 }
 
 internal sealed class DefaultEmailSender : IEmailSender
 {
-    public Task<bool> SendEmailAsync(string to, string subject, string textBody, string htmlBody, IReadOnlyDictionary<string, string>? headers = null)
+    public Task<bool> SendEmailAsync(string to, string subject, string textBody, string htmlBody, IReadOnlyDictionary<string, string>? headers = null, EmailMessageKind kind = EmailMessageKind.UserFacing)
     {
-        Console.WriteLine($"[Email stub] To: {to}, Subject: {subject}");
+        Console.WriteLine($"[Email stub] To: {to}, Subject: {subject} ({kind})");
         return Task.FromResult(true);
     }
 
-    public Task<bool> SendTextEmailAsync(string to, string subject, string textBody)
+    public Task<bool> SendTextEmailAsync(string to, string subject, string textBody, EmailMessageKind kind = EmailMessageKind.UserFacing)
     {
-        Console.WriteLine($"[Email stub] To: {to}, Subject: {subject}");
+        Console.WriteLine($"[Email stub] To: {to}, Subject: {subject} ({kind})");
         return Task.FromResult(true);
     }
 }

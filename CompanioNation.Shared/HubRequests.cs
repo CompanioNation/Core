@@ -151,6 +151,7 @@ namespace CompanioNation.Shared
     public sealed record AdminDismissProfileRequest : HubRequest { public string? LoginToken { get; init; } public int UserId { get; init; } }
     public sealed record AdminDeleteProfileRequest : HubRequest { public string? LoginToken { get; init; } public int UserId { get; init; } }
     public sealed record AdminGetSiteStatsRequest : HubRequest { public string? LoginToken { get; init; } }
+    public sealed record AdminGetEmailQueueRequest : HubRequest { public string? LoginToken { get; init; } public int? Kind { get; init; } public int? Status { get; init; } public int Limit { get; init; } public long? BeforeEmailId { get; init; } }
     public sealed record AdminCheckPhotoRequest : HubRequest { public string? LoginToken { get; init; } public Guid ImageGuid { get; init; } }
     public sealed record AdminCheckAllPhotosRequest : HubRequest { public string? LoginToken { get; init; } }
 

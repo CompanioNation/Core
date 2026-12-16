@@ -2528,6 +2528,26 @@ namespace CompanioNationAPI
         }
 
         /// <summary>
+        /// Returns recent outbound email queue rows for the admin Email Queue view, newest
+        /// first. Every individual message is visible here, including system emails that the
+        /// daemon sent combined into one summary message.
+        /// </summary>
+        public async Task<ResponseWrapper<List<QueuedEmailInfo>>> AdminGetEmailQueue(AdminGetEmailQueueRequest request)
+        {
+            if (RequiresUpgrade(request))
+                return ResponseWrapper<List<QueuedEmailInfo>>.Fail(ErrorCodes.ClientUpgradeRequired, ClientUpgradeRequiredMessage);
+
+            var notVerified = await CheckVerifiedAsync(request.LoginToken);
+            if (notVerified != null)
+                return ResponseWrapper<List<QueuedEmailInfo>>.Fail(notVerified.ErrorCode, notVerified.Message);
+
+            if (await RequiresDatabaseUpdate(Database.MessageKindMinimumSchemaVersion))
+                return ResponseWrapper<List<QueuedEmailInfo>>.Fail(ErrorCodes.DatabaseUpdateInProgress, DatabaseUpdateInProgressMessage);
+
+            return await _database.AdminGetEmailQueueAsync(request.LoginToken, request.Kind, request.Status, request.Limit, request.BeforeEmailId);
+        }
+
+        /// <summary>
         /// Admin checks a single photo for compliance (face detection) without deleting it.
         /// Returns a descriptive result string.
         /// </summary>

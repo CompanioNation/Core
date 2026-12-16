@@ -251,6 +251,8 @@ public class FakeCompanioNationSignalRClient : ICompanioNationSignalRClient
 
     public Task<ResponseWrapper<SiteStats>> AdminGetSiteStatsAsync() =>
         Task.FromResult(ResponseWrapper<SiteStats>.Success(new SiteStats()));
+    public Task<ResponseWrapper<List<QueuedEmailInfo>>> AdminGetEmailQueueAsync(int? kind = null, int? status = null, int limit = 50, long? beforeEmailId = null) =>
+        Task.FromResult(ResponseWrapper<List<QueuedEmailInfo>>.Success(new List<QueuedEmailInfo>()));
     public Task<ResponseWrapper<List<UserDetails>>> AdminGetFlaggedProfilesAsync(int offset, int count, string? searchTerm = null) =>
         Task.FromResult(ResponseWrapper<List<UserDetails>>.Success(new List<UserDetails>()));
     public Task<ResponseWrapper<UserDetails>> AdminGetProfileForAuditAsync(int userId) =>

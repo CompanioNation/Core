@@ -11,6 +11,9 @@
 -- time, on the host that produced the message.
 --
 -- status: 0 = Pending, 1 = Sent, 2 = DeadLettered
+-- message_kind: 0 = UserFacing (sent to users individually), 1 = System (internal/operational
+--               alerts; the daemon combines several pending System emails for the same
+--               recipient into ONE summary message)
 --
 -- Claiming is a VISIBILITY TIMEOUT, not a lease: cn_email_claim pushes
 -- next_attempt_at forward by the lease window and leaves attempt_count alone, so a
@@ -28,13 +31,15 @@ CREATE TABLE [dbo].[cn_email_queue] (
 	[body_text]       NVARCHAR (MAX) NOT NULL,
 	[body_html]       NVARCHAR (MAX) NULL,
 	[headers]         NVARCHAR (MAX) NULL,
+	[message_kind]    TINYINT        NOT NULL CONSTRAINT [DF_cn_email_queue_message_kind] DEFAULT (0),
 	[status]          TINYINT        NOT NULL DEFAULT 0,
 	[attempt_count]   INT            NOT NULL DEFAULT 0,
 	[next_attempt_at] DATETIME       NOT NULL DEFAULT GETUTCDATE(),
 	[last_error]      NVARCHAR (512) NULL,
 	[date_created]    DATETIME       NOT NULL DEFAULT GETUTCDATE(),
 	[date_sent]       DATETIME       NULL,
-	CONSTRAINT [PK_cn_email_queue] PRIMARY KEY CLUSTERED ([email_id] ASC)
+	CONSTRAINT [PK_cn_email_queue] PRIMARY KEY CLUSTERED ([email_id] ASC),
+	CONSTRAINT [CK_cn_email_queue_message_kind] CHECK ([message_kind] IN (0, 1))
 );
 
 GO

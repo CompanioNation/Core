@@ -42,5 +42,7 @@ BEGIN
 		   inserted.body_html,
 		   inserted.headers,
 		   inserted.attempt_count,
-		   inserted.next_attempt_at;
+		   inserted.next_attempt_at,
+		   inserted.message_kind,
+		   inserted.date_created;
 END;

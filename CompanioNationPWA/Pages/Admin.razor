@@ -102,6 +102,25 @@ else if (activeView == AdminView.Dashboard)
             </div>
         </div>
 
+        @* ========== System / Diagnostics Section ========== *@
+        <div class="tool-section tool-section-safe">
+            <div class="tool-section-header">
+                <span class="tool-section-icon">📧</span>
+                <div>
+                    <h4>Outbound Email</h4>
+                    <p class="tool-section-desc">Inspect queued, sent, and dead-lettered emails.</p>
+                </div>
+            </div>
+            <button class="tool-card" @onclick="OpenEmailQueue">
+                <span class="tool-card-icon">📧</span>
+                <div class="tool-card-text">
+                    <strong>Email Queue</strong>
+                    <span>See every queued system and user-facing email (system emails may be combined into one summary)</span>
+                </div>
+                <span class="tool-card-arrow">›</span>
+            </button>
+        </div>
+
         @* ========== CompanioNita Section ========== *@
         <div class="tool-section tool-section-moderate">
             <div class="tool-section-header">
@@ -1081,6 +1100,138 @@ else if (activeView == AdminView.DailyAdviceRecovery)
         </div>
     </div>
 }
+else if (activeView == AdminView.EmailQueue)
+{
+    <div class="admin-panel">
+        <div class="stats-header">
+            <h3>Email Queue</h3>
+            <div>
+                <button class="btn btn-sm btn-outline-secondary" @onclick="LoadEmailQueue" disabled="@isLoadingEmailQueue">Refresh</button>
+                <button class="btn btn-sm btn-outline-secondary" @onclick="BackToDashboard">← Back</button>
+            </div>
+        </div>
+
+        <div class="tool-section tool-section-safe" style="margin-top:12px;">
+            <div class="tool-section-header">
+                <span class="tool-section-icon">📧</span>
+                <div>
+                    <h4>Outbound Email Queue</h4>
+                    <p class="tool-section-desc">
+                        Every email the app has queued. <strong>System</strong> emails are internal/operational alerts
+                        (error reports, maintenance reports, admin notices); when several system emails are pending for
+                        the same recipient, the daemon sends ONE summary message. <strong>User-facing</strong> emails are
+                        sent to users individually.
+                    </p>
+                </div>
+            </div>
+
+            <div class="ue-edit-row" style="align-items:center;">
+                <div class="ue-edit-field">
+                    <label>Kind:</label>
+                    <select class="form-control form-control-sm" @bind="emailQueueKindFilter">
+                        <option value="all">All</option>
+                        <option value="system">System</option>
+                        <option value="user">User-facing</option>
+                    </select>
+                </div>
+                <div class="ue-edit-field">
+                    <label>Status:</label>
+                    <select class="form-control form-control-sm" @bind="emailQueueStatusFilter">
+                        <option value="all">All</option>
+                        <option value="pending">Pending</option>
+                        <option value="sent">Sent</option>
+                        <option value="dead">Dead-lettered</option>
+                    </select>
+                </div>
+                <div class="ue-edit-actions">
+                    <button class="btn btn-primary btn-sm" @onclick="LoadEmailQueue" disabled="@isLoadingEmailQueue">
+                        @(isLoadingEmailQueue ? "Loading…" : "Load")
+                    </button>
+                </div>
+            </div>
+
+            @if (!string.IsNullOrWhiteSpace(emailQueueError))
+            {
+                <p class="maintenance-error">@emailQueueError</p>
+            }
+
+            @if (isLoadingEmailQueue && emailQueueItems.Count == 0)
+            {
+                <div class="spinner-container">
+                    <div class="spinner"></div>
+                    <p class="maintenance-message">Loading email queue…</p>
+                </div>
+            }
+
+            @if (!isLoadingEmailQueue && emailQueueItems.Count == 0)
+            {
+                <p class="tool-section-desc">No emails match this filter.</p>
+            }
+
+            @if (emailQueueItems.Count > 0)
+            {
+                <table class="table table-sm table-striped" style="margin-top:12px;">
+                    <thead>
+                        <tr>
+                            <th>#</th>
+                            <th>Created (UTC)</th>
+                            <th>Kind</th>
+                            <th>Status</th>
+                            <th>Recipient</th>
+                            <th>Subject</th>
+                            <th>Attempts</th>
+                            <th></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var item in emailQueueItems)
+                        {
+                            <tr>
+                                <td>@item.EmailId</td>
+                                <td>@item.DateCreated.ToString("yyyy-MM-dd HH:mm")</td>
+                                <td>@EmailKindLabel(item.Kind)</td>
+                                <td>@EmailStatusLabel(item.Status)</td>
+                                <td>@item.Recipient</td>
+                                <td>@item.Subject</td>
+                                <td>@item.AttemptCount</td>
+                                <td>
+                                    <button class="btn btn-sm btn-outline-secondary" @onclick="() => ToggleEmailDetails(item.EmailId)">
+                                        @(expandedEmailIds.Contains(item.EmailId) ? "Hide" : "View")
+                                    </button>
+                                </td>
+                            </tr>
+                            @if (expandedEmailIds.Contains(item.EmailId))
+                            {
+                                <tr>
+                                    <td colspan="8">
+                                        <div class="ue-edit-field">
+                                            <div>
+                                                <strong>Created:</strong> @item.DateCreated.ToString("u")
+                                                @if (item.DateSent.HasValue)
+                                                {
+                                                    <span> · <strong>Sent:</strong> @item.DateSent.Value.ToString("u")</span>
+                                                }
+                                            </div>
+                                            @if (!string.IsNullOrWhiteSpace(item.LastError))
+                                            {
+                                                <div class="maintenance-error">Last error: @item.LastError</div>
+                                            }
+                                            <pre style="white-space:pre-wrap;word-break:break-word;max-height:400px;overflow:auto;">@item.BodyText</pre>
+                                        </div>
+                                    </td>
+                                </tr>
+                            }
+                        }
+                    </tbody>
+                </table>
+                @if (emailQueueHasMore)
+                {
+                    <button class="btn btn-sm btn-outline-secondary" @onclick="LoadOlderEmails" disabled="@isLoadingEmailQueue">Load older</button>
+                }
+            }
+        </div>
+    </div>
+}
 else if (activeView == AdminView.ScamScan)
 {
     <div class="admin-panel">
@@ -1246,7 +1397,7 @@ else if (activeView == AdminView.ScamScan)
 </script>
 
 @code {
-    private enum AdminView { Dashboard, UserEditor, Statistics, ScamScan, Badges, DailyAdviceRecovery }
+    private enum AdminView { Dashboard, UserEditor, Statistics, ScamScan, Badges, DailyAdviceRecovery, EmailQueue }
 
     private bool? IsAdministrator = null;
     private AdminView activeView = AdminView.Dashboard;
@@ -1265,6 +1416,16 @@ else if (activeView == AdminView.ScamScan)
     private SiteStats? siteStats;
     private bool isLoadingStats = false;
     private string statsError = string.Empty;
+
+    // Email Queue
+    private List<QueuedEmailInfo> emailQueueItems = new();
+    private bool isLoadingEmailQueue = false;
+    private string emailQueueError = string.Empty;
+    private string emailQueueKindFilter = "all";
+    private string emailQueueStatusFilter = "all";
+    private bool emailQueueHasMore = false;
+    private readonly HashSet<long> expandedEmailIds = new();
+    private const int EmailQueuePageSize = 100;
 
     // Profile triage
     private List<UserDetails> flaggedProfiles;
@@ -1511,6 +1672,107 @@ else if (activeView == AdminView.ScamScan)
         activeView = AdminView.DailyAdviceRecovery;
         recoveryResult = string.Empty;
         recoveryResultIsError = false;
+    }
+
+    // ========== Email Queue ==========
+
+    private async Task OpenEmailQueue()
+    {
+        activeView = AdminView.EmailQueue;
+        await LoadEmailQueue();
+    }
+
+    private int? SelectedEmailKind
+        => emailQueueKindFilter switch { "system" => (int)EmailMessageKind.System, "user" => (int)EmailMessageKind.UserFacing, _ => null };
+
+    private int? SelectedEmailStatus
+        => emailQueueStatusFilter switch { "pending" => (int)EmailQueueStatus.Pending, "sent" => (int)EmailQueueStatus.Sent, "dead" => (int)EmailQueueStatus.DeadLettered, _ => null };
+
+    private static string EmailKindLabel(EmailMessageKind kind)
+        => kind == EmailMessageKind.System ? "System" : "User-facing";
+
+    private static string EmailStatusLabel(EmailQueueStatus status) => status switch
+    {
+        EmailQueueStatus.Pending => "Pending",
+        EmailQueueStatus.Sent => "Sent",
+        EmailQueueStatus.DeadLettered => "Dead-lettered",
+        _ => status.ToString()
+    };
+
+    private async Task LoadEmailQueue()
+    {
+        if (isLoadingEmailQueue) return;
+        isLoadingEmailQueue = true;
+        emailQueueError = string.Empty;
+        StateHasChanged();
+
+        try
+        {
+            var result = await SignalRClient.AdminGetEmailQueueAsync(SelectedEmailKind, SelectedEmailStatus, EmailQueuePageSize, null);
+            if (result.IsSuccess)
+            {
+                emailQueueItems = result.Data ?? new();
+                emailQueueHasMore = emailQueueItems.Count >= EmailQueuePageSize;
+                expandedEmailIds.Clear();
+            }
+            else
+            {
+                emailQueueError = result.Message;
+            }
+        }
+        catch (Exception ex)
+        {
+            SignalRClient?.LogError(ex, "Admin.EmailQueue");
+            emailQueueError = $"Error: {ex.Message}";
+        }
+        finally
+        {
+            isLoadingEmailQueue = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task LoadOlderEmails()
+    {
+        if (isLoadingEmailQueue || emailQueueItems.Count == 0) return;
+        isLoadingEmailQueue = true;
+        emailQueueError = string.Empty;
+        StateHasChanged();
+
+        try
+        {
+            long beforeEmailId = emailQueueItems[^1].EmailId;
+            var result = await SignalRClient.AdminGetEmailQueueAsync(SelectedEmailKind, SelectedEmailStatus, EmailQueuePageSize, beforeEmailId);
+            if (result.IsSuccess && result.Data != null)
+            {
+                foreach (var item in result.Data)
+                {
+                    if (!emailQueueItems.Any(e => e.EmailId == item.EmailId))
+                        emailQueueItems.Add(item);
+                }
+                emailQueueHasMore = result.Data.Count >= EmailQueuePageSize;
+            }
+            else if (!result.IsSuccess)
+            {
+                emailQueueError = result.Message;
+            }
+        }
+        catch (Exception ex)
+        {
+            SignalRClient?.LogError(ex, "Admin.EmailQueueOlder");
+            emailQueueError = $"Error: {ex.Message}";
+        }
+        finally
+        {
+            isLoadingEmailQueue = false;
+            StateHasChanged();
+        }
+    }
+
+    private void ToggleEmailDetails(long emailId)
+    {
+        if (!expandedEmailIds.Add(emailId))
+            expandedEmailIds.Remove(emailId);
     }
 
     private string GetRecoveryTargetLabel()

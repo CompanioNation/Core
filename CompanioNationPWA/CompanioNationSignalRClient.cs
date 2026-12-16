@@ -3883,6 +3883,24 @@ return result;
         }
 
         /// <summary>
+        /// Retrieves outbound email queue rows for the admin Email Queue view.
+        /// </summary>
+        public async Task<ResponseWrapper<List<QueuedEmailInfo>>> AdminGetEmailQueueAsync(int? kind = null, int? status = null, int limit = 50, long? beforeEmailId = null)
+        {
+            try
+            {
+                await Initialize();
+                var result = await InvokeHubAsync<List<QueuedEmailInfo>>("AdminGetEmailQueue", new AdminGetEmailQueueRequest { LoginToken = _loginGuid, Kind = kind, Status = status, Limit = limit, BeforeEmailId = beforeEmailId, ClientVersion = Util.GetCurrentVersion() });
+                return result;
+            }
+            catch (Exception ex)
+            {
+                await LogError(ex, "AdminGetEmailQueueAsync()");
+                return ResponseWrapper<List<QueuedEmailInfo>>.Fail(ErrorCodes.UnknownError, ex.Message);
+            }
+        }
+
+        /// <summary>
         /// Admin deletes a photo from a user's profile.
         /// </summary>
         public async Task<ResponseWrapper<bool>> AdminDeletePhotoAsync(int userId, int imageId)

@@ -1,3 +1,4 @@
+using CompanioNation.Shared;
 using Microsoft.Data.SqlClient;
 using System.Data;
 
@@ -13,6 +14,10 @@ namespace CompanioNationAPI
         public string? BodyHtml { get; set; }
         public string? Headers { get; set; }
 
+        /// <summary>User-facing or internal system/operational alert.</summary>
+        public EmailMessageKind MessageKind { get; set; }
+        public DateTime DateCreated { get; set; }
+
         /// <summary>Attempts already completed before this claimed one.</summary>
         public int AttemptCount { get; set; }
         public DateTime ClaimUntil { get; set; }
@@ -26,11 +31,19 @@ namespace CompanioNationAPI
     public partial class Database
     {
         /// <summary>
+        /// The build version that introduced the email <c>message_kind</c> column and its
+        /// queue/admin procedures. Used for the expand-only rollout gate: a build newer than
+        /// the deployed schema enqueues without the tag (rows default to UserFacing, the old
+        /// behaviour) and refuses the admin queue method softly with DatabaseUpdateInProgress.
+        /// </summary>
+        public const string MessageKindMinimumSchemaVersion = "26.12.15.23";
+
+        /// <summary>
         /// Adds one fully rendered email to the queue. This is the only database work a
         /// request thread does for an email; the daemon does the sending. The new row id is
         /// deliberately not returned — no caller uses it.
         /// </summary>
-        public async Task EnqueueEmailAsync(string recipient, string subject, string bodyText, string? bodyHtml, string? headersJson)
+        public async Task EnqueueEmailAsync(string recipient, string subject, string bodyText, string? bodyHtml, string? headersJson, EmailMessageKind kind = EmailMessageKind.UserFacing)
         {
             using (var conn = new SqlConnection(_connectionString))
             {
@@ -43,6 +56,27 @@ namespace CompanioNationAPI
                     cmd.Parameters.AddWithValue("@body_text", bodyText);
                     cmd.Parameters.AddWithValue("@body_html", (object?)bodyHtml ?? DBNull.Value);
                     cmd.Parameters.AddWithValue("@headers", (object?)headersJson ?? DBNull.Value);
+
+                    // Expand-only rollout: the deployed cn_email_enqueue may not accept
+                    // @message_kind until this build's DACPAC lands. Until the schema is at
+                    // least the introducing version, enqueue without the tag.
+                    if (ClientVersion.IsOlderThan(DatabaseUpdateState.CurrentVersion, MessageKindMinimumSchemaVersion))
+                    {
+                        // Self-heal like RequiresDatabaseUpdate: an instance that missed the
+                        // "update complete" signal still holds a stale cached stamp, so re-read
+                        // cn_db_version once and refresh before deciding to omit the tag.
+                        try
+                        {
+                            DatabaseUpdateState.SetCurrentVersion(await GetDbSchemaVersionAsync());
+                        }
+                        catch (Exception)
+                        {
+                            // Keep the stale cached value and enqueue untagged (UserFacing) — the old behaviour.
+                        }
+                    }
+
+                    if (!ClientVersion.IsOlderThan(DatabaseUpdateState.CurrentVersion, MessageKindMinimumSchemaVersion))
+                        cmd.Parameters.AddWithValue("@message_kind", (byte)kind);
 
                     await cmd.ExecuteNonQueryAsync();
                 }
@@ -71,20 +105,65 @@ namespace CompanioNationAPI
                             return null;
                         }
 
-                        return new QueuedEmail
-                        {
-                            EmailId = reader.GetInt64(reader.GetOrdinal("email_id")),
-                            Recipient = reader.GetString(reader.GetOrdinal("recipient")),
-                            Subject = reader.GetString(reader.GetOrdinal("subject")),
-                            BodyText = reader.GetString(reader.GetOrdinal("body_text")),
-                            BodyHtml = reader.IsDBNull(reader.GetOrdinal("body_html")) ? null : reader.GetString(reader.GetOrdinal("body_html")),
-                            Headers = reader.IsDBNull(reader.GetOrdinal("headers")) ? null : reader.GetString(reader.GetOrdinal("headers")),
-                            AttemptCount = reader.GetInt32(reader.GetOrdinal("attempt_count")),
-                            ClaimUntil = reader.GetDateTime(reader.GetOrdinal("next_attempt_at"))
-                        };
+                        return ReadQueuedEmail(reader);
                     }
                 }
             }
+        }
+
+        /// <summary>
+        /// Claims up to <paramref name="maxCount"/> additional due SYSTEM emails for the same
+        /// recipient so the daemon can send them combined in one summary message. Same
+        /// visibility-timeout contract as <see cref="ClaimEmailAsync"/>.
+        /// </summary>
+        public async Task<List<QueuedEmail>> ClaimSystemEmailBatchAsync(string recipient, int leaseSeconds, int maxCount, CancellationToken cancellationToken = default)
+        {
+            var emails = new List<QueuedEmail>();
+            if (maxCount < 1)
+                return emails;
+
+            using (var conn = new SqlConnection(_connectionString))
+            {
+                await conn.OpenAsync(cancellationToken);
+                using (var cmd = new SqlCommand("cn_email_claim_system_batch", conn))
+                {
+                    cmd.CommandType = CommandType.StoredProcedure;
+                    cmd.Parameters.AddWithValue("@recipient", recipient);
+                    cmd.Parameters.AddWithValue("@lease_seconds", leaseSeconds);
+                    cmd.Parameters.AddWithValue("@max_count", maxCount);
+
+                    using (SqlDataReader reader = await cmd.ExecuteReaderAsync(cancellationToken))
+                    {
+                        while (await reader.ReadAsync(cancellationToken))
+                        {
+                            emails.Add(ReadQueuedEmail(reader));
+                        }
+                    }
+                }
+            }
+
+            return emails;
+        }
+
+        private static QueuedEmail ReadQueuedEmail(SqlDataReader reader)
+        {
+            return new QueuedEmail
+            {
+                EmailId = reader.GetInt64(reader.GetOrdinal("email_id")),
+                Recipient = reader.GetString(reader.GetOrdinal("recipient")),
+                Subject = reader.GetString(reader.GetOrdinal("subject")),
+                BodyText = reader.GetString(reader.GetOrdinal("body_text")),
+                BodyHtml = reader.IsDBNull(reader.GetOrdinal("body_html")) ? null : reader.GetString(reader.GetOrdinal("body_html")),
+                Headers = reader.IsDBNull(reader.GetOrdinal("headers")) ? null : reader.GetString(reader.GetOrdinal("headers")),
+                MessageKind = TryGetOrdinal(reader, "message_kind", out int kindOrdinal) && !reader.IsDBNull(kindOrdinal)
+                    ? (EmailMessageKind)Convert.ToInt32(reader.GetValue(kindOrdinal))
+                    : EmailMessageKind.UserFacing,
+                DateCreated = TryGetOrdinal(reader, "date_created", out int createdOrdinal) && !reader.IsDBNull(createdOrdinal)
+                    ? reader.GetDateTime(createdOrdinal)
+                    : DateTime.UtcNow,
+                AttemptCount = reader.GetInt32(reader.GetOrdinal("attempt_count")),
+                ClaimUntil = reader.GetDateTime(reader.GetOrdinal("next_attempt_at"))
+            };
         }
 
         /// <summary>
@@ -115,6 +194,67 @@ namespace CompanioNationAPI
                     int status = Convert.ToInt32(result);
                     return status switch { -1 => null, 0 => false, 1 => true, _ => throw new InvalidOperationException($"Unexpected email completion result: {status}.") };
                 }
+            }
+        }
+
+        /// <summary>
+        /// Lists recent outbound email queue rows for the admin Email Queue view, newest
+        /// first. Admin-only (enforced by <c>cn_admin_get_email_queue</c>).
+        /// </summary>
+        public async Task<ResponseWrapper<List<QueuedEmailInfo>>> AdminGetEmailQueueAsync(string loginToken, int? kind, int? status, int limit, long? beforeEmailId)
+        {
+            if (string.IsNullOrWhiteSpace(loginToken) || !Guid.TryParse(loginToken, out _))
+                return ResponseWrapper<List<QueuedEmailInfo>>.Fail(ErrorCodes.InvalidCredentials, "Login token expired.");
+
+            try
+            {
+                using (var conn = new SqlConnection(_connectionString))
+                {
+                    await conn.OpenAsync();
+                    using (var cmd = new SqlCommand("cn_admin_get_email_queue", conn))
+                    {
+                        cmd.CommandType = CommandType.StoredProcedure;
+                        cmd.Parameters.Add(new SqlParameter("@login_token", loginToken));
+                        cmd.Parameters.Add(new SqlParameter("@kind", SqlDbType.TinyInt) { Value = (object?)kind ?? DBNull.Value });
+                        cmd.Parameters.Add(new SqlParameter("@status", SqlDbType.TinyInt) { Value = (object?)status ?? DBNull.Value });
+                        cmd.Parameters.Add(new SqlParameter("@limit", SqlDbType.Int) { Value = limit });
+                        cmd.Parameters.Add(new SqlParameter("@before_email_id", SqlDbType.BigInt) { Value = (object?)beforeEmailId ?? DBNull.Value });
+
+                        var items = new List<QueuedEmailInfo>();
+                        using (SqlDataReader reader = await cmd.ExecuteReaderAsync())
+                        {
+                            while (await reader.ReadAsync())
+                            {
+                                items.Add(new QueuedEmailInfo
+                                {
+                                    EmailId = reader.GetInt64(reader.GetOrdinal("email_id")),
+                                    Recipient = reader.GetString(reader.GetOrdinal("recipient")),
+                                    Subject = reader.GetString(reader.GetOrdinal("subject")),
+                                    Kind = (EmailMessageKind)Convert.ToInt32(reader.GetValue(reader.GetOrdinal("message_kind"))),
+                                    Status = (EmailQueueStatus)Convert.ToInt32(reader.GetValue(reader.GetOrdinal("status"))),
+                                    AttemptCount = reader.GetInt32(reader.GetOrdinal("attempt_count")),
+                                    LastError = reader.IsDBNull(reader.GetOrdinal("last_error")) ? null : reader.GetString(reader.GetOrdinal("last_error")),
+                                    DateCreated = reader.GetDateTime(reader.GetOrdinal("date_created")),
+                                    DateSent = reader.IsDBNull(reader.GetOrdinal("date_sent")) ? null : reader.GetDateTime(reader.GetOrdinal("date_sent")),
+                                    NextAttemptAt = reader.GetDateTime(reader.GetOrdinal("next_attempt_at")),
+                                    BodyText = reader.GetString(reader.GetOrdinal("body_text")),
+                                    HasHtml = Convert.ToInt32(reader.GetValue(reader.GetOrdinal("has_html"))) != 0
+                                });
+                            }
+                        }
+
+                        return ResponseWrapper<List<QueuedEmailInfo>>.Success(items);
+                    }
+                }
+            }
+            catch (SqlException ex) when (ex.Number == ErrorCodes.AdminUnauthorized)
+            {
+                return ResponseWrapper<List<QueuedEmailInfo>>.Fail(ErrorCodes.AdminUnauthorized, "Unauthorized. Admin access required.");
+            }
+            catch (Exception ex)
+            {
+                ErrorLog.LogErrorException(ex, "Error listing the email queue for the admin view.");
+                return ResponseWrapper<List<QueuedEmailInfo>>.Fail(ErrorCodes.DatabaseError, "Error loading the email queue.");
             }
         }
 

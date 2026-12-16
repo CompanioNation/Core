@@ -168,6 +168,7 @@ public interface ICompanioNationSignalRClient
     Task<bool> SendFeedback(string feedbackText);
 
     Task<ResponseWrapper<SiteStats>> AdminGetSiteStatsAsync();
+    Task<ResponseWrapper<List<QueuedEmailInfo>>> AdminGetEmailQueueAsync(int? kind = null, int? status = null, int limit = 50, long? beforeEmailId = null);
     Task<ResponseWrapper<List<UserDetails>>> AdminGetFlaggedProfilesAsync(int offset, int count, string? searchTerm = null);
     Task<ResponseWrapper<UserDetails>> AdminGetProfileForAuditAsync(int userId);
     Task<ResponseWrapper<bool>> AdminUpdateProfileAsync(UserDetails userDetails);

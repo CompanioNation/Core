@@ -44,6 +44,21 @@ Rules:
 
 ## Unreleased
 
+### Added - Email message kinds (system vs user-facing) + admin Email Queue view
+
+`cn_email_queue` rows now carry a `message_kind` tag (0 = UserFacing, 1 = System). The
+`Email` facade tags `SendAdminEmailAsync` and `SendTextEmailAsync` as System, and
+`SendMandatoryEmailAsync` / `SendEmailAsync` as UserFacing, carried through `IEmailSender`
+and `QueuedEmailSender`. Added the `AdminGetEmailQueue` hub method + SignalR client method
+and an Admin -> Email Queue view (filter by kind/status, expand a row to read its full body,
+paginate with Load older) so every individual system email remains inspectable even when
+the daemon combines several into one summary message.
+
+- `Verify:` `EmailSummaryTests` and `EmailFacadeKindTests` (Services tests); open `/Admin` -> Email Queue as an admin and filter/expand rows; `WhenAdminRenderedAsAdministratorThenShowsPanel` passes.
+- `Risk:` `IEmailSender` implementations (`QueuedEmailSender`, test fakes); Admin page navigation; hub contract additive (new request DTO + method).
+- `Files:` `Core\CompanioNation.Shared\SharedTypes.cs`, `Core\CompanioNation.Shared\HubRequests.cs`, `Core\CompanioNationAPI\Stubs\Email.cs`, `Core\CompanioNationAPI\Database.EmailQueue.cs`, `Core\CompanioNationAPI\CompanioNationHub.cs`, `Core\CompanioNationPWA\ICompanioNationSignalRClient.cs`, `Core\CompanioNationPWA\CompanioNationSignalRClient.cs`, `Core\CompanioNationPWA\Pages\Admin.razor`, `Core\CompanioNationPWA.Tests\Fakes\FakeCompanioNationSignalRClient.cs`
+- `Commit:` pending
+
 ### Fixed - logout hangs when service-worker registration never completes
 
 `window.unregisterPush` awaited `navigator.serviceWorker.ready`, which never resolves when
