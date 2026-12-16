@@ -7,6 +7,7 @@
 @inject IJSRuntime JS
 @inject NavigationManager NavManager
 @inject IStringLocalizer<FindCompanion> Loc
+@inject CompanioNationPWA.Services.TabDataCache Cache
 
 @{
     RenderFragment<Companion> CompanionCard = companion => @<div class="result-item">
@@ -217,17 +218,51 @@
     private List<EventBadge> _filterBadges = new List<EventBadge>();
     private List<int> _selectedBadgeIds = new List<int>();
 
+    private const string BadgesCacheKey = "find.badges";
+    private const string ResultsCacheKey = "find.results";
+
+    private sealed class FindResultsCache
+    {
+        public List<Companion> Companions { get; set; } = new();
+        public List<Companion> Expanded { get; set; } = new();
+    }
+
+    private Task SaveResultsToCacheAsync() =>
+        Cache.SetAsync(ResultsCacheKey, new FindResultsCache
+        {
+            Companions = _companions,
+            Expanded = _expandedCompanions,
+        });
+
     protected override async Task OnInitializedAsync()
+    {
+        // Render cached data immediately so the tab is usable before (or without) the network.
+        _filterBadges = await Cache.GetAsync<List<EventBadge>>(BadgesCacheKey) ?? new List<EventBadge>();
+        var cached = await Cache.GetAsync<FindResultsCache>(ResultsCacheKey);
+        if (cached != null)
+        {
+            _companions = cached.Companions ?? new List<Companion>();
+            _expandedCompanions = cached.Expanded ?? new List<Companion>();
+            InitializeResultIndices(_companions);
+            InitializeResultIndices(_expandedCompanions);
+        }
+    }
+
+    private async Task RefreshFilterBadgesAsync()
     {
         try
         {
             var result = await SignalRClient.GetSearchFilterBadgesAsync();
-            _filterBadges = result.IsSuccess && result.Data != null ? result.Data : new List<EventBadge>();
+            if (result.IsSuccess && result.Data != null)
+            {
+                _filterBadges = result.Data;
+                await Cache.SetAsync(BadgesCacheKey, result.Data);
+                await InvokeAsync(StateHasChanged);
+            }
         }
         catch (Exception ex)
         {
             SignalRClient?.LogError(ex, "FindCompanion.LoadBadgeFilters");
-            _filterBadges = new List<EventBadge>();
         }
     }
 
@@ -249,8 +284,10 @@
     {
         if (firstRender)
         {
+            bool showingCachedResults = _companions.Count > 0 || _expandedCompanions.Count > 0;
             await LoadSearchCriteria();
-            await SearchCompanions();
+            await SearchCompanions(showSpinner: !showingCachedResults);
+            await RefreshFilterBadgesAsync();
         }
 
     }
@@ -283,6 +320,7 @@
                 _companions.RemoveAll(c => c.UserId == userId);
                 _expandedCompanions.RemoveAll(c => c.UserId == userId);
             }
+            await SaveResultsToCacheAsync();
         }
     }
     private async Task RemoveIgnore(int userId)
@@ -296,6 +334,7 @@
             // Update the found user and the search results
             var companion = LocateCompanion(userId);
             if (companion != null) companion.IsIgnored = false;
+            await SaveResultsToCacheAsync();
         }
     }
     private void ShowNextReview(int userId)
@@ -310,15 +349,15 @@
     }
 
 
-    private async Task SearchCompanions()
+    private async Task SearchCompanions(bool showSpinner = true)
     {
-        _isSearching = true; // Set searching state to true before the search
-        StateHasChanged(); // Update the UI to show the searching indicator
+        _isSearching = showSpinner; // Set searching state before the search
+        if (showSpinner) StateHasChanged(); // Update the UI to show the searching indicator
 
         await SaveSearchCriteria();
 
         // Fetch companions using SignalR client
-        _companions = await SignalRClient.FindCompanionsAsync(
+        var companions = await SignalRClient.FindCompanionsAsync(
             _cisMale,
             _cisFemale,
             _other,
@@ -331,7 +370,15 @@
             _selectedBadgeIds
         );
 
-        if (_companions == null) _companions = new List<Companion>();
+        if (companions == null)
+        {
+            // Offline / failed search: keep the cached (or previous) results on screen.
+            _isSearching = false;
+            StateHasChanged();
+            return;
+        }
+
+        _companions = companions;
 
         // When the local area has few results, automatically widen the range so the
         // page is useful on a small user base while still clearly separating the
@@ -363,6 +410,8 @@
 
         InitializeResultIndices(_companions);
         InitializeResultIndices(_expandedCompanions);
+
+        await SaveResultsToCacheAsync();
 
         _isSearching = false; // Set searching state to false after the search completes
         StateHasChanged();

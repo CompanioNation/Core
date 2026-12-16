@@ -3,6 +3,7 @@
 @inject NavigationManager NavManager
 @inject HttpClient Http
 @inject IStringLocalizer<CompanioNitasCorner> Loc
+@inject CompanioNationPWA.Services.TabDataCache Cache
 @using CompanioNation.Shared
 @using CompanioNationPWA.Services
 @using System.Net.Http.Json
@@ -95,6 +96,9 @@
     private string shareText = "";
     private string shareUrl = "";
 
+    private static string AdviceListCacheKey(int pageIndex) => $"corner.list.{CultureService.GetCurrentCulture()}.{pageIndex}";
+    private static string AdviceItemCacheKey(int adviceId) => $"corner.advice.{CultureService.GetCurrentCulture()}.{adviceId}";
+
     protected override async Task OnInitializedAsync()
     {
         if (!SignalRClient.IsPrerendering) return;
@@ -145,10 +149,23 @@
                 currentPage = (page ?? 1) - 1; // URL is 1-based, internal is 0-based
                 if (currentPage < 0) currentPage = 0;
 
+                // Show cached content immediately, then refresh from the server.
                 if (adviceId.HasValue)
                 {
-                    CompanioNitaAdvice advice = await SignalRClient.GetCompanionitaAdviceById(adviceId.Value);
-                    if (advice != null) ShowAdvice(advice);
+                    var cachedAdvice = await Cache.GetPublicAsync<CompanioNitaAdvice>(AdviceItemCacheKey(adviceId.Value));
+                    if (cachedAdvice != null) ShowAdvice(cachedAdvice);
+                }
+
+                await ShowCachedAdviceListAsync();
+
+                if (adviceId.HasValue)
+                {
+                    CompanioNitaAdvice? advice = await SignalRClient.GetCompanionitaAdviceById(adviceId.Value);
+                    if (advice != null)
+                    {
+                        await Cache.SetPublicAsync(AdviceItemCacheKey(advice.AdviceId), advice);
+                        ShowAdvice(advice);
+                    }
                 }
 
                 await LoadAdvice();
@@ -160,17 +177,34 @@
         }
     }
 
+    private async Task<bool> ShowCachedAdviceListAsync()
+    {
+        var cached = await Cache.GetPublicAsync<List<CompanioNitaAdvice>>(AdviceListCacheKey(currentPage));
+        if (cached == null) return false;
+        adviceList = cached;
+        canGoBack = currentPage > 0;
+        canGoForward = cached.Count >= pageSize;
+        StateHasChanged();
+        return true;
+    }
+
     // Load paginated advice entries
     private async Task LoadAdvice()
     {
         try
         {
-            List<CompanioNitaAdvice> newAdvice = await SignalRClient.GetCompanionitaAdvice(currentPage * pageSize, pageSize);
+            int requestedPage = currentPage;
+            List<CompanioNitaAdvice>? newAdvice = await SignalRClient.GetCompanionitaAdvice(requestedPage * pageSize, pageSize);
             if (newAdvice == null) {
-                adviceList = new List<CompanioNitaAdvice>(); // Show empty list on error
-                canGoBack = false;
-                canGoForward = false;
-                SignalRClient.LogError("Error retrieving advice");
+                if (adviceList == null)
+                {
+                    adviceList = new List<CompanioNitaAdvice>(); // Show empty list on error
+                    canGoBack = false;
+                    canGoForward = false;
+                    SignalRClient.LogError("Error retrieving advice");
+                }
+                // Otherwise keep the cached list that is already displayed.
+                StateHasChanged();
                 return;
             }
 
@@ -189,17 +223,25 @@
             else
             {
                 // Adjust pagination controls
-                canGoBack = currentPage > 0;
+                canGoBack = requestedPage > 0;
                 canGoForward = true;
                 adviceList = newAdvice;
+            }
+
+            if (newAdvice.Count > 0)
+            {
+                await Cache.SetPublicAsync(AdviceListCacheKey(requestedPage), newAdvice);
             }
         }
         catch (Exception ex)
         {
-            // Handle any errors
-            adviceList = new List<CompanioNitaAdvice>(); // Show empty list on error
-            canGoBack = false;
-            canGoForward = false;
+            if (adviceList == null)
+            {
+                // Handle any errors
+                adviceList = new List<CompanioNitaAdvice>(); // Show empty list on error
+                canGoBack = false;
+                canGoForward = false;
+            }
             SignalRClient.LogError(ex);
         }
         StateHasChanged();
@@ -221,6 +263,7 @@
     {
         currentPage++;
         NavManager.NavigateTo($"/CompanioNitasCorner/?page={currentPage + 1}", false);
+        await ShowCachedAdviceListAsync();
         await LoadAdvice();
     }
 
@@ -229,6 +272,7 @@
     {
         currentPage--;
         NavManager.NavigateTo($"/CompanioNitasCorner/?page={currentPage + 1}", false);
+        await ShowCachedAdviceListAsync();
         await LoadAdvice();
     }
 }

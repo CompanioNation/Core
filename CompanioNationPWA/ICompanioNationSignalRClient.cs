@@ -93,8 +93,8 @@ public interface ICompanioNationSignalRClient
     Task<bool> UpdateUserDetailsAsync(UserDetails userDetails);
     Task<(int, Guid)> UploadPhotoAsync(IBrowserFile file);
     Task<bool> DeleteProfileAsync();
-    Task<Settings> GetSettingsAsync();
-    Task<List<UserImage>> GetUserImagesAsync();
+    Task<Settings?> GetSettingsAsync();
+    Task<List<UserImage>?> GetUserImagesAsync();
     Task UpdateImageVisibility(int imageId, bool isVisible);
     Task<bool> DeleteUserPhotoAsync(int imageId);
     Task<ResponseWrapper<bool>> RequestEmailChangeAsync(string newEmail);
@@ -107,28 +107,28 @@ public interface ICompanioNationSignalRClient
     Task<List<City>> GetNearestCities(double latitude, double longitude);
 
     Task<List<Companion>> GetContestLeaderBoard();
-    Task<CompanioNitaAdvice> GetCompanionitaAdviceById(int adviceId);
-    Task<List<CompanioNitaAdvice>> GetCompanionitaAdvice(int start, int count);
+    Task<CompanioNitaAdvice?> GetCompanionitaAdviceById(int adviceId);
+    Task<List<CompanioNitaAdvice>?> GetCompanionitaAdvice(int start, int count);
     Task<string> AskCompanioNita(int threadId, string i_message);
     Task<string> StreamAskCompanioNitaAsync(int threadId, string i_message, Action<string> onChunkReceived, Action<string>? onReasoningReceived = null);
     Task<string> StreamAskCompanioNitaAboutConversationAsync(int userId, Action<string> onChunkReceived, Action<string>? onReasoningReceived = null);
     Task<int> StartAdviceThreadAsync();
-    Task<List<AdviceThread>> GetAdviceThreadsAsync();
-    Task<List<AdviceExchange>> GetAdviceExchangesAsync(int threadId);
+    Task<List<AdviceThread>?> GetAdviceThreadsAsync();
+    Task<List<AdviceExchange>?> GetAdviceExchangesAsync(int threadId);
     Task SaveActiveThreadIdAsync(int threadId);
     Task<int> GetActiveThreadIdAsync();
     Task<List<Advice>> GetAdvice();
 
-    Task<List<UserConversation>> GetUserConversationsAsync();
+    Task<List<UserConversation>?> GetUserConversationsAsync();
     Task<UserConversation> StartUserConversationAsync(int userId);
-    Task<List<UserMessage>> GetMessagesWithUserAsync(int userId);
+    Task<List<UserMessage>?> GetMessagesWithUserAsync(int userId);
     Task<List<UserMessage>> GetIgnoredMessagesAsync();
     Task<int> SendMessageAsync(int userId, string messageText);
     Task<bool> AddIgnore(int userId);
     Task<bool> RemoveIgnore(int userId);
     Task<ReportResult?> ReportUserAsync(ReportRequest request);
 
-    Task<List<Companion>> FindCompanionsAsync(
+    Task<List<Companion>?> FindCompanionsAsync(
         bool cisMale,
         bool cisFemale,
         bool other,
@@ -148,7 +148,7 @@ public interface ICompanioNationSignalRClient
     Task<int> LinkEmailAsync(string email);
     Task<ResponseWrapper<UserDetails>> ConfirmEmailLinkAsync(string verificationCode);
     Task<ResponseWrapper<string>> RejectEmailLinkAsync(string verificationCode);
-    Task<List<LinkedUser>> GetLinkedUsersAsync();
+    Task<List<LinkedUser>?> GetLinkedUsersAsync();
     Task<int> UploadLinkPhotoAsync(int connectionId, byte[] imageData);
     Task<bool> SetLinkPhotoVisibilityAsync(int imageId, bool visible);
     Task<bool> ConfirmLinkPhotoAsync(int imageId);

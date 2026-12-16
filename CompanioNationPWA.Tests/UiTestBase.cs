@@ -28,6 +28,7 @@ public abstract class UiTestBase : IDisposable
         SignalRClient = new FakeCompanioNationSignalRClient();
         Context.Services.AddSingleton<ICompanioNationSignalRClient>(SignalRClient);
         Context.Services.AddSingleton<CultureService>();
+        Context.Services.AddSingleton<TabDataCache>();
 
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>

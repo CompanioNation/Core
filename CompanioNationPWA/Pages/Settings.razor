@@ -4,6 +4,7 @@
 @inject NavigationManager NavManager
 @inject HttpClient Http
 @inject IStringLocalizer<Settings> Loc
+@inject CompanioNationPWA.Services.TabDataCache Cache
 @using CompanioNation.Shared
 @using CompanioNationPWA.CitySelect
 @using System.Text.Json
@@ -495,6 +496,10 @@ private List<UserImage> _userImages = new List<UserImage>();
 private List<LinkedUser> _reviewsAboutMe = new List<LinkedUser>();
 private List<EventBadge> _myBadges = new List<EventBadge>();
 
+private const string ImagesCacheKey = "settings.images";
+private const string LinkedUsersCacheKey = "settings.linkedUsers";
+private const string BadgesCacheKey = "settings.badges";
+
 // Badge sharing (transferable badges only)
 private bool _shareBadgeOpen;
 private bool _shareBadgeLoading;
@@ -590,10 +595,28 @@ private enum DeleteStep { Warning, Confirm }
                 {
                     _newEmail = user.NewEmail ?? string.Empty;
                 }
-                _userImages = await SignalRClient.GetUserImagesAsync() ?? [];
-                _userImages = _userImages
-                    .OrderByDescending(i => i.DateCreated)
-                    .ToList();
+
+                // Render cached tab data immediately, then refresh from the server.
+                var cachedImages = await Cache.GetAsync<List<UserImage>>(ImagesCacheKey);
+                if (cachedImages != null)
+                {
+                    _userImages = cachedImages.OrderByDescending(i => i.DateCreated).ToList();
+                }
+                var cachedLinkedUsers = await Cache.GetAsync<List<LinkedUser>>(LinkedUsersCacheKey);
+                if (cachedLinkedUsers != null)
+                {
+                    _reviewsAboutMe = cachedLinkedUsers
+                        .Where(u => !string.IsNullOrWhiteSpace(u.TheirReview))
+                        .ToList();
+                }
+                var cachedBadges = await Cache.GetAsync<List<EventBadge>>(BadgesCacheKey);
+                if (cachedBadges != null)
+                {
+                    _myBadges = cachedBadges;
+                }
+                StateHasChanged();
+
+                await LoadUserImages();
 
                 await LoadReviewsAboutMe();
 
@@ -789,12 +812,28 @@ private enum DeleteStep { Warning, Confirm }
         {
             image.ImageVisible = isVisible;
             await SignalRClient.UpdateImageVisibility(image.ImageId, image.ImageVisible);
+            await Cache.SetAsync(ImagesCacheKey, _userImages);
+        }
+    }
+
+    private async Task LoadUserImages()
+    {
+        var images = await SignalRClient.GetUserImagesAsync();
+        if (images != null)
+        {
+            _userImages = images
+                .OrderByDescending(i => i.DateCreated)
+                .ToList();
+            await Cache.SetAsync(ImagesCacheKey, _userImages);
         }
     }
 
     private async Task LoadReviewsAboutMe()
     {
-        _reviewsAboutMe = (await SignalRClient.GetLinkedUsersAsync() ?? [])
+        var linkedUsers = await SignalRClient.GetLinkedUsersAsync();
+        if (linkedUsers == null) return; // Keep cached reviews when the call fails.
+        await Cache.SetAsync(LinkedUsersCacheKey, linkedUsers);
+        _reviewsAboutMe = linkedUsers
             .Where(u => !string.IsNullOrWhiteSpace(u.TheirReview))
             .ToList();
     }
@@ -813,12 +852,16 @@ private enum DeleteStep { Warning, Confirm }
             }
 
             var result = await SignalRClient.GetUserBadgesAsync(badgeUser.UserId);
-            _myBadges = result.IsSuccess && result.Data != null ? result.Data : new List<EventBadge>();
+            if (result.IsSuccess && result.Data != null)
+            {
+                _myBadges = result.Data;
+                await Cache.SetAsync(BadgesCacheKey, result.Data);
+            }
+            // On failure keep the cached badges already on screen.
         }
         catch (Exception ex)
         {
             SignalRClient?.LogError(ex, "Settings.LoadMyBadges");
-            _myBadges = new List<EventBadge>();
         }
     }
 
@@ -958,6 +1001,7 @@ private enum DeleteStep { Warning, Confirm }
             if (result)
             {
                 _userImages.Remove(image);
+                await Cache.SetAsync(ImagesCacheKey, _userImages);
                 StateHasChanged();
             }
         }
@@ -1002,6 +1046,7 @@ private enum DeleteStep { Warning, Confirm }
                 _userImages = _userImages
                     .OrderByDescending(i => i.DateCreated)
                     .ToList();
+                await Cache.SetAsync(ImagesCacheKey, _userImages);
 
                 _fileErrorMessage = "";
             }

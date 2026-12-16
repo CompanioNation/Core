@@ -2,6 +2,7 @@
 @inject ICompanioNationSignalRClient? SignalRClient
 @inject IJSRuntime JSRuntime
 @inject IStringLocalizer<Messages> Loc
+@inject CompanioNationPWA.Services.TabDataCache Cache
 
 
 
@@ -355,6 +356,10 @@
     public int? userId { get; set; }
     [CascadingParameter] public MainLayout MainLayoutInstance { get; set; }
 
+    private const string ConversationsCacheKey = "messages.conversations";
+    private static string ThreadCacheKey(int userId) => $"messages.thread.{userId}";
+    private static string BadgesCacheKey(int userId) => $"messages.badges.{userId}";
+
     private List<UserConversation> _conversations = new List<UserConversation>();
     private List<UserMessage> _selectedMessages = new List<UserMessage>();
     private UserConversation _selectedUser = null;
@@ -363,6 +368,7 @@
     private bool _isLoadingUsers = true; // New state for loading user list
     private bool _isLoadingMessages = false; // New state for loading messages
     private bool _conversationsLoadFailed = false; // True when conversation list fetch failed (timeout/error)
+    private int _conversationLoadId; // Guards against an older conversation load overwriting a newer selection
     private bool _messagesLoadFailed = false; // True when message fetch failed (timeout/error)
     private bool _sendFailed = false; // True when the last send attempt failed
     private bool _isSending = false; // True while a message send is in flight
@@ -422,7 +428,27 @@
         {
             MainLayoutInstance.OnMessageReceived += MessageReceived;
 
-            _isLoadingUsers = true; // Start loading users
+            int routeLoadId = 0;
+
+            // Show the cached conversation list immediately, then refresh from the server.
+            var cachedConversations = await Cache.GetAsync<List<UserConversation>>(ConversationsCacheKey);
+            if (cachedConversations is not null)
+            {
+                _conversations = cachedConversations;
+                _isLoadingUsers = false;
+                StateHasChanged();
+
+                if (userId.HasValue && _conversations.Any(c => c.UserId == userId.Value))
+                {
+                    routeLoadId = _conversationLoadId + 1;
+                    await LoadConversation(userId.Value);
+                }
+            }
+            else
+            {
+                _isLoadingUsers = true; // Start loading users
+            }
+
             await GetConversationList();
             _isLoadingUsers = false; // Stop loading after fetching users
 
@@ -430,7 +456,23 @@
 
             if (userId.HasValue)
             {
-                await LoadConversation(userId.Value);
+                // A newer selection supersedes the route parameter while the initial load
+                // or list refresh was in flight — do not jump back to the route user.
+                if (_conversationLoadId != routeLoadId)
+                {
+                    return;
+                }
+
+                if (_selectedUser?.UserId != userId.Value)
+                {
+                    await LoadConversation(userId.Value);
+                }
+                else
+                {
+                    // Re-point the selection at the refreshed conversation object.
+                    _selectedUser = _conversations.FirstOrDefault(c => c.UserId == userId.Value) ?? _selectedUser;
+                    StateHasChanged();
+                }
             }
         }
     }
@@ -438,10 +480,12 @@
     private async Task GetConversationList() 
     {
         _conversationsLoadFailed = false;
-        List<UserConversation> result = await SignalRClient.GetUserConversationsAsync();
+        List<UserConversation>? result = await SignalRClient.GetUserConversationsAsync();
         if (result != null) {
             _conversations = result;
-        } else {
+            await Cache.SetAsync(ConversationsCacheKey, result);
+        } else if (_conversations.Count == 0) {
+            // Only surface the error when there is no cached list to show instead.
             _conversationsLoadFailed = true;
         }
         await SetMessageCount();
@@ -479,6 +523,7 @@
     }
     private async Task LoadConversation(int userId)
     {
+        int loadId = ++_conversationLoadId;
         _isSidebarCollapsed = true;
         _isLoadingMessages = true; // Start loading messages
         _showProfilePopup = false;
@@ -488,6 +533,7 @@
         if (_selectedUser == null)
         {
             var userDetails = await SignalRClient.StartUserConversationAsync(userId);
+            if (loadId != _conversationLoadId) return;
             if (userDetails != null)
             {
                 if (_conversations.Count == 0)
@@ -501,18 +547,42 @@
                 _conversations.Add(userDetails);
                 _selectedUser = userDetails;
                 _selectedMessages = new List<UserMessage>();
+                await Cache.SetAsync(ConversationsCacheKey, _conversations);
+                await Cache.RemoveAsync(ThreadCacheKey(userId));
             }
 
         } 
         else if (_selectedUser != null)
         {
             _messagesLoadFailed = false;
+
+            // Show cached messages immediately, then refresh from the server.
+            var cachedMessages = await Cache.GetAsync<List<UserMessage>>(ThreadCacheKey(userId));
+            if (loadId != _conversationLoadId) return;
+            if (cachedMessages != null)
+            {
+                _selectedMessages = cachedMessages;
+                _isLoadingMessages = false;
+                StateHasChanged();
+                await ScrollToBottom();
+                if (loadId != _conversationLoadId) return;
+            }
+            else
+            {
+                // No cached thread: clear the previous conversation's messages so a failed
+                // live load shows the error state instead of another user's thread.
+                _selectedMessages = new List<UserMessage>();
+            }
+
             var messages = await SignalRClient.GetMessagesWithUserAsync(userId);
+            if (loadId != _conversationLoadId) return;
             if (messages != null)
             {
                 _selectedMessages = messages;
+                await Cache.SetAsync(ThreadCacheKey(userId), messages);
+                if (loadId != _conversationLoadId) return;
             }
-            else
+            else if (cachedMessages == null)
             {
                 _messagesLoadFailed = true;
             }
@@ -523,7 +593,9 @@
         {
             _selectedUser.UnreadMessageCount = 0;
             await SetMessageCount();
-            await LoadSelectedUserBadges();
+            if (loadId != _conversationLoadId) return;
+            await LoadSelectedUserBadges(loadId, userId);
+            if (loadId != _conversationLoadId) return;
         }
         _isLoadingMessages = false; // Stop loading after fetching messages
         StateHasChanged();
@@ -532,7 +604,7 @@
         await ScrollToBottom();
     }
 
-    private async Task LoadSelectedUserBadges()
+    private async Task LoadSelectedUserBadges(int loadId, int userId)
     {
         if (_selectedUser == null)
         {
@@ -540,17 +612,33 @@
             return;
         }
 
+        string cacheKey = BadgesCacheKey(userId);
+        var cached = await Cache.GetAsync<List<EventBadge>>(cacheKey);
+        if (loadId != _conversationLoadId || _selectedUser?.UserId != userId) return;
+        if (cached != null)
+        {
+            _selectedUserBadges = cached;
+        }
+
         try
         {
-            var result = await SignalRClient.GetUserBadgesAsync(_selectedUser.UserId);
-            _selectedUserBadges = result.IsSuccess && result.Data != null
-                ? result.Data
-                : new List<EventBadge>();
+            var result = await SignalRClient.GetUserBadgesAsync(userId);
+            if (loadId != _conversationLoadId || _selectedUser?.UserId != userId) return;
+            if (result.IsSuccess && result.Data != null)
+            {
+                _selectedUserBadges = result.Data;
+                await Cache.SetAsync(cacheKey, result.Data);
+            }
+            else if (cached == null)
+            {
+                _selectedUserBadges = new List<EventBadge>();
+            }
         }
         catch (Exception ex)
         {
             SignalRClient?.LogError(ex, "Messages.LoadBadges");
-            _selectedUserBadges = new List<EventBadge>();
+            if (loadId != _conversationLoadId || _selectedUser?.UserId != userId) return;
+            if (cached == null) _selectedUserBadges = new List<EventBadge>();
         }
     }
 
@@ -559,11 +647,13 @@
     {
         _selectedUser.IgnoredByMe = true;
         await SignalRClient.AddIgnore(_selectedUser.UserId);
+        await Cache.SetAsync(ConversationsCacheKey, _conversations);
     }
     private async Task UnIgnoreUser()
     {
         _selectedUser.IgnoredByMe = false;
         await SignalRClient.RemoveIgnore(_selectedUser.UserId);
+        await Cache.SetAsync(ConversationsCacheKey, _conversations);
     }
 
     private void ToggleIgnoredConversations()
@@ -617,6 +707,8 @@
             {
                 Console.WriteLine($"[Analytics] Failed to emit 'message_sent': {gaEx.Message}");
             }
+            await Cache.SetAsync(ThreadCacheKey(_selectedUser.UserId), _selectedMessages);
+            await Cache.SetAsync(ConversationsCacheKey, _conversations);
         }
         else
         {

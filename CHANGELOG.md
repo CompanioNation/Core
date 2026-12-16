@@ -44,6 +44,41 @@ Rules:
 
 ## Unreleased
 
+### Fixed - offline cache review issues (SSR DI, selection races, storage fallback, language scope, cache scoping)
+
+Fixed the issues found in the tab-cache review:
+
+- `TabDataCache` is now registered in both server hosts so prerendering `/CompanioNitasCorner` can inject it.
+- Private cache keys use a SHA-256 hash of the persisted login token (never the raw token) and fail closed when the token cannot be read; public pages use explicit `GetPublicAsync` / `SetPublicAsync` methods with the shared `public` scope. `CompanioNitasCorner` uses the public methods and includes the current language in its cache keys.
+- `Messages` discards late conversation responses after a newer selection, the initial route load no longer jumps back to the route user after the user picks another conversation, and switching to a conversation with no cache no longer shows the previous conversation's messages when the live load fails.
+- `Home` discards a late advice-thread response after a newer thread is selected, so an older thread can no longer overwrite the newly selected thread's exchanges.
+- `tab-cache.js` falls back to localStorage when an IndexedDB read misses, a successful IndexedDB write removes the stale localStorage fallback, and a failed IndexedDB write removes the older IndexedDB value so it cannot shadow the fresh localStorage copy.
+
+Known limitation (accepted, not fixed): the cache scope is derived from the persisted login token at read/write time, so a cross-tab account switch mid-request could in principle write one account's data under another account's cache key. This requires two tabs with different accounts plus an in-flight request and is documented rather than engineered around.
+
+- `Verify:` `TabCacheTests` (92 PWA tests passed, including fail-closed scope, hashed-key, language-scoped corner, conversation race, offline no-cache switch, and thread race), `node CompanioNationPWA.Tests\Js\tab-cache.test.js` (IndexedDB-miss/localStorage-fallback and failed-update coverage), and both server hosts build with 0 errors.
+- `Risk:` `TabDataCache` callers (private pages and `CompanioNitasCorner`), `Messages`/`Home` selection flows, and `wwwroot/js/tab-cache.js` storage behavior.
+- `Files:` `Core\CompanioNationPWA\Services\TabDataCache.cs`, `Core\CompanioNationPWA\Pages\CompanioNitasCorner.razor`, `Core\CompanioNationPWA\Pages\Messages.razor`, `Core\CompanioNationPWA\Pages\Home.razor`, `Core\CompanioNationPWA\wwwroot\js\tab-cache.js`, `Core\CompanioNationAPI\Program.cs`, `Core\CompanioNationPWA.Tests\TabCacheTests.cs`, `Core\CompanioNationPWA.Tests\Fakes\FakeCompanioNationSignalRClient.cs`, `Core\CompanioNationPWA.Tests\Js\tab-cache.test.js`; Services counterpart `Services\CompanioNationServices\Program.cs`.
+- `Commit:` pending
+
+### Added - per-tab offline cache (stale-while-revalidate) + offline session restore
+
+Each app tab (Home, Messages, FindCompanion, Link, Settings) plus CompanioNitasCorner now
+renders its last successful payload immediately from a per-user IndexedDB cache
+(`wwwroot/js/tab-cache.js`, C# facade `Services/TabDataCache.cs`, keys scoped by app version +
+persisted login token) and refreshes from the hub in the background. A failed/offline live call
+keeps the cached view instead of showing a spinner/empty/error state. Live-call failure is now
+distinguishable from an empty result because the tab read methods return `null` on failure.
+The resolved profile is also mirrored to localStorage (keyed to the persisted login token) so
+an offline cold boot restores the logged-in shell instead of the entry page; the connect loop
+short-circuits on `navigator.onLine === false` and reconnection happens on the next hub call.
+Logout, invalid credentials and account deletion clear both caches.
+
+- `Verify:` `TabCacheTests` (bUnit: cached data renders before the live call completes / while offline, live success writes cache), `OfflineSessionTests` (offline `Initialize` restores the cached profile only for the matching login token), `node CompanioNationPWA.Tests\Js\tab-cache.test.js`, and `RenderSmokeTests` remain green (87 tests passed).
+- `Risk:` login/session restore (offline fallback only runs after a failed connect; online handshake path unchanged), every page that calls the changed nullable read methods, and logout/cache clearing. `wwwroot/js/tab-cache.js` is loaded by both shells (`App.razor`, `index.html`).
+- `Files:` `Core\CompanioNationPWA\wwwroot\js\tab-cache.js`, `Core\CompanioNationPWA\Services\TabDataCache.cs`, `Core\CompanioNationPWA\Program.cs`, `Core\CompanioNationPWA\App.razor`, `Core\CompanioNationPWA\wwwroot\index.html`, `Core\CompanioNationPWA\CompanioNationSignalRClient.cs`, `Core\CompanioNationPWA\ICompanioNationSignalRClient.cs`, `Core\CompanioNationPWA\Pages\Home.razor`, `Core\CompanioNationPWA\Pages\Messages.razor`, `Core\CompanioNationPWA\Pages\FindCompanion.razor`, `Core\CompanioNationPWA\Pages\Link.razor`, `Core\CompanioNationPWA\Pages\Settings.razor`, `Core\CompanioNationPWA\Pages\CompanioNitasCorner.razor`, `Core\CompanioNationPWA\Components\AdviceOfTheDay.razor`, `Core\CompanioNationPWA.Tests\TabCacheTests.cs`, `Core\CompanioNationPWA.Tests\OfflineSessionTests.cs`, `Core\CompanioNationPWA.Tests\UiTestBase.cs`, `Core\CompanioNationPWA.Tests\Fakes\FakeCompanioNationSignalRClient.cs`, `Core\CompanioNationPWA.Tests\Js\tab-cache.test.js`
+- `Commit:` pending
+
 ### Added - Email message kinds (system vs user-facing) + admin Email Queue view
 
 `cn_email_queue` rows now carry a `message_kind` tag (0 = UserFacing, 1 = System). The

@@ -14,6 +14,7 @@ builder.Services.AddScoped(sp => new HttpClient { BaseAddress = new Uri(builder.
 
 builder.Services.AddLocalization(options => options.ResourcesPath = "Resources");
 builder.Services.AddSingleton<CultureService>();
+builder.Services.AddSingleton<TabDataCache>();
 
 // Forward framework-level Error/Critical logs to the server via SignalR.
 // This catches unhandled exceptions that show #blazor-error-ui but bypass ErrorBoundary.

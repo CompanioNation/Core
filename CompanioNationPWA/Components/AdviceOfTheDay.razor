@@ -98,9 +98,23 @@
         {
             // Interactive clients always use the SignalR data plane.
             // REST is only used during SSR prerendering (see OnInitializedAsync).
-            CompanioNation.Shared.Settings settings = await SignalRClient.GetSettingsAsync();
+            CompanioNation.Shared.Settings? settings = await SignalRClient.GetSettingsAsync();
 
-            dailyAdvice = string.IsNullOrWhiteSpace(settings?.DailyAdvice)
+            if (settings == null)
+            {
+                // Call failed (offline / server unreachable). Keep any cached advice on screen;
+                // only fall back to the empty-state text when nothing was cached.
+                if (_loadingAdvice)
+                {
+                    dailyAdvice = Loc["Advice_NoAdvice"];
+                    shareText = $"{Loc["Advice_ShareText"]}\n{Util.StripHtmlTags(dailyAdvice)}";
+                    _loadingAdvice = false;
+                }
+                StateHasChanged();
+                return;
+            }
+
+            dailyAdvice = string.IsNullOrWhiteSpace(settings.DailyAdvice)
                 ? Loc["Advice_NoAdvice"]
                 : settings.DailyAdvice;
             shareText = $"{Loc["Advice_ShareText"]}\n{Util.StripHtmlTags(dailyAdvice)}";
@@ -108,8 +122,12 @@
         }
         catch (Exception ex)
         {
-            dailyAdvice = Loc["Advice_NoAdvice"];
-            _loadingAdvice = false;
+            if (_loadingAdvice)
+            {
+                dailyAdvice = Loc["Advice_NoAdvice"];
+                shareText = $"{Loc["Advice_ShareText"]}\n{Util.StripHtmlTags(dailyAdvice)}";
+                _loadingAdvice = false;
+            }
             SignalRClient?.LogError(ex);
         }
         StateHasChanged();

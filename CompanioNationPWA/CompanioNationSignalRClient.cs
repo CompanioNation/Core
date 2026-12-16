@@ -85,6 +85,7 @@ namespace CompanioNationPWA
             _currentUser = null;
             try { await _jsRuntime.InvokeVoidAsync("localStorage.removeItem", "loginGuid"); }
             catch { /* best-effort — localStorage may not be available */ }
+            await ClearLocalCachesAsync();
 
             // Cancel the push subscription since the session is no longer valid
             await _jsRuntime.InvokeVoidAsync("window.unregisterPush");
@@ -257,6 +258,99 @@ namespace CompanioNationPWA
         private UserDetails? _currentUser = null;
         public UserDetails? CurrentUser => _currentUser;
 
+        // ── Offline session fallback ──
+        // The resolved profile is mirrored to localStorage under the persisted login token
+        // so the app can still render the logged-in shell (with cached tab data) when the
+        // server is unreachable. It is only restored AFTER a connect attempt fails — the
+        // online path still waits for the server handshake exactly as before, so a revoked
+        // token can never be papered over. Cleared by RequestLogin / Logout / DeleteProfile.
+        private const string CachedSessionKey = "cachedSession";
+        private string? _photosBaseUrl;
+        private string? _badgeIconsBaseUrl;
+
+        private sealed class CachedSession
+        {
+            public string? Token { get; set; }
+            public UserDetails? User { get; set; }
+            public string? PhotosBaseUrl { get; set; }
+            public string? BadgeIconsBaseUrl { get; set; }
+        }
+
+        private async Task<bool> IsOfflineAsync()
+        {
+            if (_isPrerendering) return false;
+            try { return await _jsRuntime.InvokeAsync<bool>("cnIsOffline"); }
+            catch { return false; }
+        }
+
+        private async Task PersistSessionAsync()
+        {
+            if (_isPrerendering) return;
+            try
+            {
+                if (_currentUser == null || string.IsNullOrWhiteSpace(_loginGuid))
+                {
+                    await _jsRuntime.InvokeVoidAsync("localStorage.removeItem", CachedSessionKey);
+                    return;
+                }
+
+                var session = new CachedSession
+                {
+                    Token = _loginGuid,
+                    User = _currentUser,
+                    PhotosBaseUrl = _photosBaseUrl,
+                    BadgeIconsBaseUrl = _badgeIconsBaseUrl,
+                };
+                await _jsRuntime.InvokeVoidAsync("localStorage.setItem", CachedSessionKey, JsonSerializer.Serialize(session));
+            }
+            catch
+            {
+                // Best-effort offline cache.
+            }
+        }
+
+        /// <summary>
+        /// Restores the locally cached session when the server is unreachable. Returns true
+        /// only when it actually restored <see cref="CurrentUser"/> from the cache; it never
+        /// overrides an already-resolved user and never accepts a cache written for a
+        /// different login token.
+        /// </summary>
+        private async Task<bool> RestoreCachedSessionAsync()
+        {
+            if (_isPrerendering || _currentUser != null) return false;
+            try
+            {
+                if (string.IsNullOrWhiteSpace(_loginGuid)) return false;
+                string? json = await _jsRuntime.InvokeAsync<string>("localStorage.getItem", CachedSessionKey);
+                if (string.IsNullOrWhiteSpace(json)) return false;
+
+                CachedSession? session = JsonSerializer.Deserialize<CachedSession>(json);
+                if (session?.User == null || string.IsNullOrWhiteSpace(session.Token)) return false;
+                if (!string.Equals(session.Token, _loginGuid, StringComparison.OrdinalIgnoreCase)) return false;
+
+                _photosBaseUrl = session.PhotosBaseUrl ?? _photosBaseUrl;
+                _badgeIconsBaseUrl = session.BadgeIconsBaseUrl ?? _badgeIconsBaseUrl;
+                Util.InitializePhotoBaseUrl(_photosBaseUrl);
+                Util.InitializeBadgeIconBaseUrl(_badgeIconsBaseUrl);
+                _currentUser = session.User;
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        /// <summary>Clears the cached session and all per-tab cached data (shared device / logout).</summary>
+        private async Task ClearLocalCachesAsync()
+        {
+            if (_isPrerendering) return;
+            try { await _jsRuntime.InvokeVoidAsync("localStorage.removeItem", CachedSessionKey); }
+            catch { /* best-effort */ }
+            try { await _jsRuntime.InvokeVoidAsync("cnTabCache.clear"); }
+            catch { /* best-effort */ }
+        }
+
         private string GetHubUrl()
         {
             var configuredUrl = _configuration["SignalR:HubUrl"];
@@ -373,9 +467,17 @@ namespace CompanioNationPWA
                 // (Re)start with bounded, backing-off retries. We deliberately cap the
                 // total time so a temporarily unreachable server can never leave this
                 // lock — and therefore every hub call — blocked indefinitely.
+                //
+                // Offline fast path: when the browser reports no network, or a connect attempt
+                // fails while a cached session can be restored, skip the retry window so the
+                // cached session and cached tab data render immediately. The next hub call
+                // re-attempts the connection (the built-in automatic reconnect still handles
+                // any connection that was started and then dropped). Online behavior is
+                // unchanged — a reachable server still connects on the first attempt.
                 DateTime deadline = DateTime.UtcNow.AddSeconds(30);
                 int attempt = 0;
-                while (true)
+                bool offline = await IsOfflineAsync();
+                while (!offline)
                 {
                     attempt++;
                     try
@@ -387,11 +489,18 @@ namespace CompanioNationPWA
                     }
                     catch (Exception ex)
                     {
-                        if (DateTime.UtcNow >= deadline)
+                        if (await RestoreCachedSessionAsync())
+                        {
+                            Console.WriteLine($"SignalR connect failed ({ex.Message}); using cached session.");
+                            OnHubDisconnected?.Invoke();
+                            break;
+                        }
+
+                        if (DateTime.UtcNow >= deadline || await IsOfflineAsync())
                         {
                             Console.WriteLine($"SignalR initial connect gave up after {attempt} attempt(s): {ex.Message}");
                             OnHubDisconnected?.Invoke();
-                            return; // Release the lock; the next call (or reconnect) retries.
+                            break; // Release the lock; the next call (or reconnect) retries.
                         }
 
                         int delay = GetRetryDelay(attempt);
@@ -403,6 +512,20 @@ namespace CompanioNationPWA
             finally
             {
                 _semaphore.Release();
+            }
+
+            if (!started)
+            {
+                // Offline / server unreachable: fall back to the cached session so the app
+                // renders (with cached tab data) instead of blocking. Reconnection happens on
+                // the next hub call (any user action), which re-runs this same path. Notify
+                // the layout whenever a user is resolvable (restored now or already cached) so
+                // a caller that never reads CurrentUser still converges on the logged-in state.
+                if (await RestoreCachedSessionAsync() || _currentUser != null)
+                {
+                    OnStateHasChanged?.Invoke();
+                }
+                return;
             }
 
             // The post-connect handshake (version check, session validation, local-log dump,
@@ -644,6 +767,8 @@ namespace CompanioNationPWA
                     {
                         Util.InitializePhotoBaseUrl(result.Data.PhotosBaseUrl);
                         Util.InitializeBadgeIconBaseUrl(result.Data.BadgeIconsBaseUrl);
+                        _photosBaseUrl = result.Data.PhotosBaseUrl;
+                        _badgeIconsBaseUrl = result.Data.BadgeIconsBaseUrl;
                         Console.WriteLine("Photos Base Url: " + result.Data.PhotosBaseUrl);
                         if (result.Data.CurrentUser != null )
                         {
@@ -656,6 +781,9 @@ namespace CompanioNationPWA
                             }
                             else if (_currentUser != null)
                             {
+                                // Mirror the validated profile so the app can boot offline from it.
+                                await PersistSessionAsync();
+
                                 // Guarantee the UI converges on the resolved session even if a
                                 // concurrent caller (e.g. MainLayout.ResolveAuth) read CurrentUser
                                 // as null a moment before the handshake finished. Without this the
@@ -2076,14 +2204,14 @@ namespace CompanioNationPWA
         }
 
         /// <summary>Returns a single CompanioNita advice entry by id, or null if the call fails.</summary>
-        public async Task<CompanioNitaAdvice> GetCompanionitaAdviceById(int adviceId)
+        public async Task<CompanioNitaAdvice?> GetCompanionitaAdviceById(int adviceId)
         {
             ResponseWrapper<CompanioNitaAdvice> result = await InvokeHubAsync<CompanioNitaAdvice>("GetCompanioNitaAdviceById", new GetCompanioNitaAdviceByIdRequest { AdviceId = adviceId, LanguageCode = CultureService.GetCurrentCulture(), ClientVersion = Util.GetCurrentVersion() });
             return result.IsSuccess ? result.Data : null;
         }
 
         /// <summary>Returns a page of CompanioNita advice entries, or null if the call fails.</summary>
-        public async Task<List<CompanioNitaAdvice>> GetCompanionitaAdvice(int start, int count)
+        public async Task<List<CompanioNitaAdvice>?> GetCompanionitaAdvice(int start, int count)
         {
             ResponseWrapper<List<CompanioNitaAdvice>> result = await InvokeHubAsync<List<CompanioNitaAdvice>>("GetCompanioNitaAdvice", new GetCompanioNitaAdviceRequest { Start = start, Count = count, LanguageCode = CultureService.GetCurrentCulture(), ClientVersion = Util.GetCurrentVersion() });
             return result.IsSuccess ? result.Data : null;
@@ -2308,26 +2436,26 @@ return result.IsSuccess ? result.Data : 0;
             }
         }
 
-        /// <summary>Returns the caller's CompanioNita advice threads, newest first; empty list on failure.</summary>
-        public async Task<List<AdviceThread>> GetAdviceThreadsAsync()
+        /// <summary>Returns the caller's CompanioNita advice threads, newest first; null on failure.</summary>
+        public async Task<List<AdviceThread>?> GetAdviceThreadsAsync()
         {
             ResponseWrapper<List<AdviceThread>> result = await InvokeHubAsync<List<AdviceThread>>("GetAdviceThreads", new GetAdviceThreadsRequest { LoginToken = _loginGuid, ClientVersion = Util.GetCurrentVersion() });
-            return result.IsSuccess ? result.Data ?? [] : [];
+            return result.IsSuccess ? result.Data ?? [] : null;
         }
 
-        /// <summary>Returns the question/answer exchanges of one CompanioNita advice thread, oldest first; empty list on failure.</summary>
-        public async Task<List<AdviceExchange>> GetAdviceExchangesAsync(int threadId)
+        /// <summary>Returns the question/answer exchanges of one CompanioNita advice thread, oldest first; null on failure.</summary>
+        public async Task<List<AdviceExchange>?> GetAdviceExchangesAsync(int threadId)
         {
             try
             {
                 await Initialize();
                 ResponseWrapper<List<AdviceExchange>> result = await InvokeHubAsync<List<AdviceExchange>>("GetAdviceExchanges", new GetAdviceExchangesRequest { LoginToken = _loginGuid, ThreadId = threadId, ClientVersion = Util.GetCurrentVersion() });
-return result.IsSuccess ? result.Data ?? [] : [];
+                return result.IsSuccess ? result.Data ?? [] : null;
             }
             catch (Exception ex)
             {
                 await LogError(ex);
-                return [];
+                return null;
             }
         }
 
@@ -2372,6 +2500,7 @@ return result.IsSuccess ? result.Data ?? [] : [];
                 if (result.IsSuccess && result.Data != null)
                 {
                     _currentUser = result.Data;
+                    await PersistSessionAsync();
                     OnStateHasChanged?.Invoke();
                 }
                 // On InvalidCredentials, GetUserDetailsAsync -> InvokeHubAsync -> RequestLogin()
@@ -2428,6 +2557,7 @@ return result.IsSuccess ? result.Data ?? [] : [];
                 // old token while the push-clear round-trip is in progress.
                 _currentUser = null;
                 _loginGuid = null;
+                await ClearLocalCachesAsync();
 
                 await Initialize();
                 await SendPushTokenAsync("", loginToken); // clear the push token so that we don't inadvertently keep sending push notifications
@@ -2438,6 +2568,7 @@ return result.IsSuccess ? result.Data ?? [] : [];
                 _currentUser = null;
                 _loginGuid = null;
                 await _jsRuntime.InvokeVoidAsync("localStorage.removeItem", "loginGuid");
+                await ClearLocalCachesAsync();
 
                 // We don't want to keep getting notifications after the user logged out, someone unauthorized could see them
                 await _jsRuntime.InvokeVoidAsync("window.unregisterPush");
@@ -2457,8 +2588,8 @@ return result.IsSuccess ? result.Data ?? [] : [];
         }
 
 
-        /// <summary>Returns the current user's settings (prompts login if the session is invalid).</summary>
-        public async Task<Settings> GetSettingsAsync()
+        /// <summary>Returns the current user's settings (prompts login if the session is invalid); null on failure.</summary>
+        public async Task<Settings?> GetSettingsAsync()
         {
             ResponseWrapper<Settings> result = await InvokeHubAsync<Settings>("GetSettings", new GetSettingsRequest { LanguageCode = CultureService.GetCurrentCulture(), ClientVersion = Util.GetCurrentVersion() });
             return result.Data;
@@ -2541,6 +2672,7 @@ return result.IsSuccess ? result.Data ?? [] : [];
             if (!string.IsNullOrWhiteSpace(_loginGuid))
             {
                 await _jsRuntime.InvokeVoidAsync("localStorage.setItem", "loginGuid", _loginGuid);
+                await PersistSessionAsync();
             }
             else
             {
@@ -2919,11 +3051,11 @@ return result.IsSuccess ? result.Data ?? [] : [];
         }
 
 
-        /// <summary>Returns the current user's uploaded images; empty list on failure.</summary>
-        public async Task<List<UserImage>> GetUserImagesAsync()
+        /// <summary>Returns the current user's uploaded images; null on failure.</summary>
+        public async Task<List<UserImage>?> GetUserImagesAsync()
         {
             ResponseWrapper<List<UserImage>> result = await InvokeHubAsync<List<UserImage>>("GetUserImages", new GetUserImagesRequest { LoginToken = _loginGuid, ClientVersion = Util.GetCurrentVersion() });
-            return result.Data ?? [];
+            return result.IsSuccess ? result.Data ?? [] : null;
         }
 
 
@@ -2936,7 +3068,7 @@ return result.IsSuccess ? result.Data ?? [] : [];
 
 
         /// <summary>Searches for companions matching the given gender, city, and age filters; null on failure.</summary>
-        public async Task<List<Companion>> FindCompanionsAsync(
+        public async Task<List<Companion>?> FindCompanionsAsync(
             bool cisMale,
             bool cisFemale,
             bool other,
@@ -3011,14 +3143,14 @@ return result.Data;
             }
         }
         /// <summary>Returns the current user's conversation list; null on failure or transient timeout.</summary>
-        public async Task<List<UserConversation>> GetUserConversationsAsync()
+        public async Task<List<UserConversation>?> GetUserConversationsAsync()
         {
             ResponseWrapper<List<UserConversation>> result = await InvokeHubAsync<List<UserConversation>>("GetUserConversations", new GetUserConversationsRequest { LoginToken = _loginGuid, ClientVersion = Util.GetCurrentVersion() });
             return result.Data;
         }
 
         /// <summary>Returns the message thread with a specific user; null on failure or transient timeout.</summary>
-        public async Task<List<UserMessage>> GetMessagesWithUserAsync(int userId)
+        public async Task<List<UserMessage>?> GetMessagesWithUserAsync(int userId)
         {
             ResponseWrapper<List<UserMessage>> result = await InvokeHubAsync<List<UserMessage>>("GetMessagesWithUser", new GetMessagesWithUserRequest { LoginToken = _loginGuid, UserId = userId, ClientVersion = Util.GetCurrentVersion() });
             return result.Data;
@@ -3148,7 +3280,7 @@ return result.ErrorCode;
             }
         }
 
-        public async Task<List<LinkedUser>> GetLinkedUsersAsync()
+        public async Task<List<LinkedUser>?> GetLinkedUsersAsync()
         {
             try
             {
@@ -3160,27 +3292,27 @@ return result.ErrorCode;
                     // expected user-facing state — never log/buffer/email them.
                     if (ErrorCodes.IsSoftAuthOutcome(result.ErrorCode))
                     {
-                        return [];
+                        return null;
                     }
                     await LogError($"Failed to load linked users (error {result.ErrorCode}).");
-                    return [];
+                    return null;
                 }
                 return result.Data ?? [];
             }
             catch (TimeoutException ex)
             {
                 Console.WriteLine($"Transient timeout in GetLinkedUsersAsync: {ex.Message}");
-                return [];
+                return null;
             }
             catch (InvalidOperationException ex)
             {
                 Console.WriteLine($"Transient connection state in GetLinkedUsersAsync: {ex.Message}");
-                return [];
+                return null;
             }
             catch (Exception ex)
             {
                 await LogError(ex, "GetLinkedUsersAsync()");
-                return [];
+                return null;
             }
         }
 
@@ -3331,6 +3463,7 @@ return result.Data;
                 if (result.IsSuccess)
                 {
                     _currentUser = userDetails;
+                    await PersistSessionAsync();
                 }
 
                 return result.Data;
@@ -3395,6 +3528,7 @@ return result.Data;
                     _currentUser = null;
                     _loginGuid = null;
                     await _jsRuntime.InvokeVoidAsync("localStorage.removeItem", "loginGuid");
+                    await ClearLocalCachesAsync();
                     await _jsRuntime.InvokeVoidAsync("window.unregisterPush");
                     return true;
                 }

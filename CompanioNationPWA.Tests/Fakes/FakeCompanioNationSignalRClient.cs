@@ -176,8 +176,13 @@ public class FakeCompanioNationSignalRClient : ICompanioNationSignalRClient
         return Task.FromResult(true);
     }
 
-    public Task<Settings> GetSettingsAsync() => Task.FromResult(new Settings());
-    public Task<List<UserImage>> GetUserImagesAsync() => Task.FromResult(new List<UserImage>());
+    public Func<Task<Settings?>>? GetSettingsAsyncHandler { get; set; }
+    public Func<Task<List<UserImage>?>>? GetUserImagesAsyncHandler { get; set; }
+
+    public Task<Settings?> GetSettingsAsync() =>
+        GetSettingsAsyncHandler is not null ? GetSettingsAsyncHandler() : Task.FromResult<Settings?>(new Settings());
+    public Task<List<UserImage>?> GetUserImagesAsync() =>
+        GetUserImagesAsyncHandler is not null ? GetUserImagesAsyncHandler() : Task.FromResult<List<UserImage>?>(new List<UserImage>());
     public Task UpdateImageVisibility(int imageId, bool isVisible) => Task.CompletedTask;
     public Task<bool> DeleteUserPhotoAsync(int imageId) => Task.FromResult(true);
     public Task<ResponseWrapper<bool>> RequestEmailChangeAsync(string newEmail) =>
@@ -192,28 +197,47 @@ public class FakeCompanioNationSignalRClient : ICompanioNationSignalRClient
     public Task<List<City>> GetNearestCities(double latitude, double longitude) => Task.FromResult(new List<City>());
 
     public Task<List<Companion>> GetContestLeaderBoard() => Task.FromResult(new List<Companion>());
-    public Task<CompanioNitaAdvice> GetCompanionitaAdviceById(int adviceId) => Task.FromResult(new CompanioNitaAdvice());
-    public Task<List<CompanioNitaAdvice>> GetCompanionitaAdvice(int start, int count) => Task.FromResult(new List<CompanioNitaAdvice>());
+    public Func<int, Task<CompanioNitaAdvice?>>? GetCompanionitaAdviceByIdHandler { get; set; }
+    public Func<int, int, Task<List<CompanioNitaAdvice>?>>? GetCompanionitaAdviceHandler { get; set; }
+
+    public Task<CompanioNitaAdvice?> GetCompanionitaAdviceById(int adviceId) =>
+        GetCompanionitaAdviceByIdHandler is not null ? GetCompanionitaAdviceByIdHandler(adviceId) : Task.FromResult<CompanioNitaAdvice?>(new CompanioNitaAdvice());
+    public Task<List<CompanioNitaAdvice>?> GetCompanionitaAdvice(int start, int count) =>
+        GetCompanionitaAdviceHandler is not null ? GetCompanionitaAdviceHandler(start, count) : Task.FromResult<List<CompanioNitaAdvice>?>(new List<CompanioNitaAdvice>());
     public Task<string> AskCompanioNita(int threadId, string i_message) => Task.FromResult(string.Empty);
     public Task<string> StreamAskCompanioNitaAsync(int threadId, string i_message, Action<string> onChunkReceived, Action<string>? onReasoningReceived = null) => Task.FromResult(string.Empty);
     public Task<string> StreamAskCompanioNitaAboutConversationAsync(int userId, Action<string> onChunkReceived, Action<string>? onReasoningReceived = null) => Task.FromResult(string.Empty);
     public Task<int> StartAdviceThreadAsync() => Task.FromResult(0);
-    public Task<List<AdviceThread>> GetAdviceThreadsAsync() => Task.FromResult(new List<AdviceThread>());
-    public Task<List<AdviceExchange>> GetAdviceExchangesAsync(int threadId) => Task.FromResult(new List<AdviceExchange>());
+    public Func<Task<List<AdviceThread>?>>? GetAdviceThreadsAsyncHandler { get; set; }
+    public Func<int, Task<List<AdviceExchange>?>>? GetAdviceExchangesAsyncHandler { get; set; }
+
+    public Task<List<AdviceThread>?> GetAdviceThreadsAsync() =>
+        GetAdviceThreadsAsyncHandler is not null ? GetAdviceThreadsAsyncHandler() : Task.FromResult<List<AdviceThread>?>(new List<AdviceThread>());
+    public Task<List<AdviceExchange>?> GetAdviceExchangesAsync(int threadId) =>
+        GetAdviceExchangesAsyncHandler is not null ? GetAdviceExchangesAsyncHandler(threadId) : Task.FromResult<List<AdviceExchange>?>(new List<AdviceExchange>());
     public Task SaveActiveThreadIdAsync(int threadId) => Task.CompletedTask;
-    public Task<int> GetActiveThreadIdAsync() => Task.FromResult(0);
+    public Func<Task<int>>? GetActiveThreadIdAsyncHandler { get; set; }
+    public Task<int> GetActiveThreadIdAsync() =>
+        GetActiveThreadIdAsyncHandler is not null ? GetActiveThreadIdAsyncHandler() : Task.FromResult(0);
     public Task<List<Advice>> GetAdvice() => Task.FromResult(new List<Advice>());
 
-    public Task<List<UserConversation>> GetUserConversationsAsync() => Task.FromResult(new List<UserConversation>());
+    public Func<Task<List<UserConversation>?>>? GetUserConversationsAsyncHandler { get; set; }
+    public Func<int, Task<List<UserMessage>?>>? GetMessagesWithUserAsyncHandler { get; set; }
+
+    public Task<List<UserConversation>?> GetUserConversationsAsync() =>
+        GetUserConversationsAsyncHandler is not null ? GetUserConversationsAsyncHandler() : Task.FromResult<List<UserConversation>?>(new List<UserConversation>());
     public Task<UserConversation> StartUserConversationAsync(int userId) => Task.FromResult(new UserConversation());
-    public Task<List<UserMessage>> GetMessagesWithUserAsync(int userId) => Task.FromResult(new List<UserMessage>());
+    public Task<List<UserMessage>?> GetMessagesWithUserAsync(int userId) =>
+        GetMessagesWithUserAsyncHandler is not null ? GetMessagesWithUserAsyncHandler(userId) : Task.FromResult<List<UserMessage>?>(new List<UserMessage>());
     public Task<List<UserMessage>> GetIgnoredMessagesAsync() => Task.FromResult(new List<UserMessage>());
     public Task<int> SendMessageAsync(int userId, string messageText) => Task.FromResult(0);
     public Task<bool> AddIgnore(int userId) => Task.FromResult(true);
     public Task<bool> RemoveIgnore(int userId) => Task.FromResult(true);
     public Task<ReportResult?> ReportUserAsync(ReportRequest request) => Task.FromResult<ReportResult?>(new ReportResult(1));
 
-    public Task<List<Companion>> FindCompanionsAsync(
+    public Func<List<int>, Task<List<Companion>?>>? FindCompanionsAsyncHandler { get; set; }
+
+    public Task<List<Companion>?> FindCompanionsAsync(
         bool cisMale,
         bool cisFemale,
         bool other,
@@ -223,7 +247,8 @@ public class FakeCompanioNationSignalRClient : ICompanioNationSignalRClient
         int? ageFrom,
         int? ageTo,
         bool showIgnoredUsers,
-        List<int>? badgeIds = null) => Task.FromResult(new List<Companion>());
+        List<int>? badgeIds = null) =>
+        FindCompanionsAsyncHandler is not null ? FindCompanionsAsyncHandler(cities) : Task.FromResult<List<Companion>?>(new List<Companion>());
 
     public Task<bool> UpdateImageReview(int imageId, int rating, string review) => Task.FromResult(true);
     public Task<bool> UpdateReviewVisibility(int imageId, bool isPublic) => Task.FromResult(true);
@@ -235,7 +260,9 @@ public class FakeCompanioNationSignalRClient : ICompanioNationSignalRClient
         Task.FromResult(ResponseWrapper<UserDetails>.Success(CurrentUser ?? new UserDetails()));
     public Task<ResponseWrapper<string>> RejectEmailLinkAsync(string verificationCode) =>
         Task.FromResult(ResponseWrapper<string>.Success(string.Empty));
-    public Task<List<LinkedUser>> GetLinkedUsersAsync() => Task.FromResult(new List<LinkedUser>());
+    public Func<Task<List<LinkedUser>?>>? GetLinkedUsersAsyncHandler { get; set; }
+    public Task<List<LinkedUser>?> GetLinkedUsersAsync() =>
+        GetLinkedUsersAsyncHandler is not null ? GetLinkedUsersAsyncHandler() : Task.FromResult<List<LinkedUser>?>(new List<LinkedUser>());
     public Task<int> UploadLinkPhotoAsync(int connectionId, byte[] imageData) => Task.FromResult(0);
     public Task<bool> SetLinkPhotoVisibilityAsync(int imageId, bool visible) => Task.FromResult(true);
     public Task<bool> ConfirmLinkPhotoAsync(int imageId) => Task.FromResult(true);

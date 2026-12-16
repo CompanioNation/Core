@@ -2,6 +2,7 @@
 @inject IJSRuntime JSRuntime
 @inject ICompanioNationSignalRClient? SignalRClient
 @inject IStringLocalizer<Home> Loc
+@inject CompanioNationPWA.Services.TabDataCache Cache
 @implements IDisposable
 @using CompanioNation.Shared
 
@@ -120,6 +121,9 @@
 @code {
     [CascadingParameter] public MainLayout MainLayoutInstance { get; set; }
 
+    private const string ThreadsCacheKey = "home.threads";
+    private static string ExchangesCacheKey(int threadId) => $"home.exchanges.{threadId}";
+
     private List<AdviceThread>? _threads;
     private List<AdviceExchange> _exchanges = new List<AdviceExchange>();
     private int _activeThreadId;
@@ -129,6 +133,7 @@
     private bool _isStreaming;
     private bool _isLoadingExchanges;
     private bool _isDisposed;
+    private int _threadLoadId; // Guards against an older thread load overwriting a newer selection
 
     protected override async Task OnInitializedAsync()
     {
@@ -146,8 +151,13 @@
         {
             if (SignalRClient is not null)
             {
-                _threads = await SignalRClient.GetAdviceThreadsAsync();
-                StateHasChanged();
+                var threads = await SignalRClient.GetAdviceThreadsAsync();
+                if (threads is not null)
+                {
+                    _threads = threads;
+                    await Cache.SetAsync(ThreadsCacheKey, threads);
+                    StateHasChanged();
+                }
             }
         }
         catch (Exception ex)
@@ -184,11 +194,41 @@
 
     private async Task LoadInitialThreadAsync()
     {
-        _threads = await SignalRClient.GetAdviceThreadsAsync();
+        // Show the cached conversation immediately so the tab renders without waiting for
+        // the network (any speed, and offline).
+        int saved = await SignalRClient.GetActiveThreadIdAsync();
+        var cachedThreads = await Cache.GetAsync<List<AdviceThread>>(ThreadsCacheKey);
+        bool showingCache = false;
+        if (cachedThreads is { Count: > 0 })
+        {
+            showingCache = true;
+            _threads = cachedThreads;
+            if (saved != 0 && cachedThreads.Any(t => t.ThreadId == saved))
+            {
+                _activeThreadId = saved;
+                _exchanges = await Cache.GetAsync<List<AdviceExchange>>(ExchangesCacheKey(saved)) ?? new List<AdviceExchange>();
+            }
+            StateHasChanged();
+            await ScrollThreadToBottomAsync();
+        }
+
+        // Refresh from the server. Null means the call failed (offline) — keep the cached view.
+        var threads = await SignalRClient.GetAdviceThreadsAsync();
+        if (threads is null)
+        {
+            if (!showingCache)
+            {
+                _threads = new List<AdviceThread>();
+                StateHasChanged();
+            }
+            return;
+        }
+
+        _threads = threads;
+        await Cache.SetAsync(ThreadsCacheKey, threads);
 
         // Resume the last active thread across refreshes; otherwise start a new one.
-        int saved = await SignalRClient.GetActiveThreadIdAsync();
-        if (saved != 0 && _threads.Any(t => t.ThreadId == saved))
+        if (saved != 0 && threads.Any(t => t.ThreadId == saved))
         {
             await SelectThread(saved);
         }
@@ -203,6 +243,7 @@
         if (SignalRClient is null || _isStreaming)
             return;
 
+        _threadLoadId++;
         int id = await SignalRClient.StartAdviceThreadAsync();
         if (id == 0)
             return;
@@ -213,7 +254,13 @@
         _isLoadingExchanges = false;
 
         await SignalRClient.SaveActiveThreadIdAsync(id);
-        _threads = await SignalRClient.GetAdviceThreadsAsync();
+        var threads = await SignalRClient.GetAdviceThreadsAsync();
+        if (threads is not null)
+        {
+            _threads = threads;
+            await Cache.SetAsync(ThreadsCacheKey, threads);
+        }
+        await Cache.SetAsync(ExchangesCacheKey(id), _exchanges);
         StateHasChanged();
     }
 
@@ -222,12 +269,37 @@
         if (_isStreaming || SignalRClient is null)
             return;
 
+        int loadId = ++_threadLoadId;
         _activeThreadId = threadId;
         _isLoadingExchanges = true;
         StateHasChanged();
 
         await SignalRClient.SaveActiveThreadIdAsync(threadId);
-        _exchanges = await SignalRClient.GetAdviceExchangesAsync(threadId);
+
+        // Show cached exchanges immediately, then refresh from the server.
+        var cached = await Cache.GetAsync<List<AdviceExchange>>(ExchangesCacheKey(threadId));
+        if (loadId != _threadLoadId) return;
+        if (cached is not null)
+        {
+            _exchanges = cached;
+            _isLoadingExchanges = false;
+            StateHasChanged();
+            await ScrollThreadToBottomAsync();
+            if (loadId != _threadLoadId) return;
+        }
+
+        var fresh = await SignalRClient.GetAdviceExchangesAsync(threadId);
+        if (loadId != _threadLoadId) return;
+        if (fresh is not null)
+        {
+            _exchanges = fresh;
+            await Cache.SetAsync(ExchangesCacheKey(threadId), fresh);
+            if (loadId != _threadLoadId) return;
+        }
+        else if (cached is null)
+        {
+            _exchanges = new List<AdviceExchange>();
+        }
         _isLoadingExchanges = false;
         StateHasChanged();
         await ScrollThreadToBottomAsync();
@@ -282,11 +354,21 @@
             // Re-sync from the database so the local view matches what is persisted
             // (server-side saving happens for the streaming path), then clear the
             // streaming bubble and refresh the sidebar's title/count/recency.
-            _exchanges = await SignalRClient.GetAdviceExchangesAsync(_activeThreadId);
+            var refreshedExchanges = await SignalRClient.GetAdviceExchangesAsync(_activeThreadId);
+            if (refreshedExchanges is not null)
+            {
+                _exchanges = refreshedExchanges;
+                await Cache.SetAsync(ExchangesCacheKey(_activeThreadId), _exchanges);
+            }
             _streamingText = "";
         }
 
-        _threads = await SignalRClient.GetAdviceThreadsAsync();
+        var refreshedThreads = await SignalRClient.GetAdviceThreadsAsync();
+        if (refreshedThreads is not null)
+        {
+            _threads = refreshedThreads;
+            await Cache.SetAsync(ThreadsCacheKey, refreshedThreads);
+        }
         // Clear any newline the browser's default Enter action may have inserted into
         // the composer while the stream was in flight.
         _pendingMessage = "";

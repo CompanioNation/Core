@@ -6,6 +6,7 @@
 @using CompanioNation.Shared
 @inject NavigationManager NavigationManager
 @inject IStringLocalizer<Link> Loc
+@inject CompanioNationPWA.Services.TabDataCache Cache
 
 @if (_incomingLinkResult != null)
 {
@@ -291,6 +292,7 @@ else
 
     // Loading indicator for linked users list
     private bool _isLoadingLinkedUsers;
+    private const string LinkedUsersCacheKey = "link.linkedUsers";
 
     // Last successful QR refresh time (for stale indicator)
     private DateTime _lastQrRefreshUtc;
@@ -310,6 +312,15 @@ else
     {
         if (firstRender)
         {
+            // Show cached connections immediately, then refresh from the server.
+            var cachedUsers = await Cache.GetAsync<List<LinkedUser>>(LinkedUsersCacheKey);
+            if (cachedUsers != null)
+            {
+                ApplyLinkedUsers(cachedUsers);
+                _isLoadingLinkedUsers = false;
+                StateHasChanged();
+            }
+
             // Generate initial QR code (requires SignalR connection)
             await RefreshQrCode();
 
@@ -480,37 +491,56 @@ else
         StateHasChanged();
     }
 
+    private void ApplyLinkedUsers(List<LinkedUser> users)
+    {
+        _linkedUsers = users;
+
+        // Build pending photos list: photos where current user is the subject and
+        // either unconfirmed (subject_confirmed=0) or confirmed but hidden (image_visible=0)
+        _pendingPhotos = _linkedUsers?
+            .SelectMany(u => u.Photos)
+            .Where(p => !p.IsUploader && (!p.SubjectConfirmed || !p.ImageVisible))
+            .ToList();
+
+        // Seed review editor drafts from the caller's existing connection reviews
+        foreach (var user in _linkedUsers ?? new List<LinkedUser>())
+        {
+            _reviewRatings[user.ConnectionId] = user.MyRating ?? 0;
+            _reviewTexts[user.ConnectionId] = user.MyReview ?? "";
+        }
+    }
+
     private async Task LoadLinkedUsers()
     {
         try
         {
             _loadError = "";
-            _isLoadingLinkedUsers = true;
+            _isLoadingLinkedUsers = _linkedUsers == null;
             var result = await SignalRClient.GetLinkedUsersAsync();
-            _linkedUsers = result;
-
-            // Build pending photos list: photos where current user is the subject and
-            // either unconfirmed (subject_confirmed=0) or confirmed but hidden (image_visible=0)
-            _pendingPhotos = _linkedUsers?
-                .SelectMany(u => u.Photos)
-                .Where(p => !p.IsUploader && (!p.SubjectConfirmed || !p.ImageVisible))
-                .ToList();
-
-            // Seed review editor drafts from the caller's existing connection reviews
-            foreach (var user in _linkedUsers ?? new List<LinkedUser>())
+            if (result != null)
             {
-                _reviewRatings[user.ConnectionId] = user.MyRating ?? 0;
-                _reviewTexts[user.ConnectionId] = user.MyReview ?? "";
+                ApplyLinkedUsers(result);
+                await Cache.SetAsync(LinkedUsersCacheKey, result);
+            }
+            else if (_linkedUsers == null)
+            {
+                // No cached list to fall back on — surface the load error.
+                _loadError = Loc["Link_LoadError"];
+                _linkedUsers = new();
+                _pendingPhotos = new();
             }
         }
         catch (Exception ex)
         {
             SignalRClient?.LogError(ex, "Link.LoadLinkedUsers");
             Console.WriteLine($"Error loading linked users: {ex.Message}");
-            _loadError = Loc["Link_LoadError"];
-            // Preserve existing data on failure — don't wipe the list
-            _linkedUsers ??= new();
-            _pendingPhotos ??= new();
+            if (_linkedUsers == null)
+            {
+                _loadError = Loc["Link_LoadError"];
+                // Preserve existing data on failure — don't wipe the list
+                _linkedUsers = new();
+                _pendingPhotos = new();
+            }
         }
         finally
         {
