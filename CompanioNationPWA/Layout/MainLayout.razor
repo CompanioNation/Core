@@ -877,7 +877,30 @@
             return;
         }
 
+        if (await IsBrowserPushServiceUnavailableAsync())
+        {
+            await SignalRClient.LogInfo(message + " The browser's push service is unavailable (FCM/GCM registration failed) — non-actionable device/network environment, not emailed.");
+            return;
+        }
+
         await SignalRClient.LogError(message + " Investigate immediately.");
+    }
+
+    /// <summary>
+    /// True when the last Web Push subscription attempt failed because the browser's own push
+    /// service (FCM/GCM) could not be reached — a device/network condition no app code can fix,
+    /// so it must be a breadcrumb rather than an error email.
+    /// </summary>
+    private async Task<bool> IsBrowserPushServiceUnavailableAsync()
+    {
+        try
+        {
+            return await JSRuntime.InvokeAsync<string?>("window.getPushSubscriptionFailureKind") == "push-service-unavailable";
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     /// <summary>
@@ -1041,7 +1064,14 @@
                     }
                     else if (SignalRClient is not null)
                     {
-                        await SignalRClient.LogError("[Push] EnableNotifications: permission GRANTED but VAPID subscription returned no token — this user opted in yet cannot receive notifications. Investigate immediately.");
+                        if (await IsBrowserPushServiceUnavailableAsync())
+                        {
+                            await SignalRClient.LogInfo("[Push] EnableNotifications: permission granted but the browser's push service is unavailable (FCM/GCM registration failed) — non-actionable device/network environment, not emailed.");
+                        }
+                        else
+                        {
+                            await SignalRClient.LogError("[Push] EnableNotifications: permission GRANTED but VAPID subscription returned no token — this user opted in yet cannot receive notifications. Investigate immediately.");
+                        }
                     }
                 }
                 else

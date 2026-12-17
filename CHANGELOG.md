@@ -44,6 +44,24 @@ Rules:
 
 ## Unreleased
 
+### Changed - browser push-service failures are breadcrumbs, not error emails
+
+A Web Push subscription that fails with the browser's own push-service error
+(`AbortError: Registration failed - push service error`, or the permanent
+`... push service not available`) is a device/network condition — no Google Play
+Services, a blocked push service, or a broken push registration — that no app code can
+fix. `pwa-install.js` now records a structured `kind` (`push-service-unavailable`) for
+those failures and the client records one `LogInfo` breadcrumb instead of emailing the
+developer, in the connect-time validation and both "Enable notifications" paths.
+Genuine registration failures (invalid VAPID key, storage error, dead service worker,
+unexpected exceptions) still alert. Motivated by the 2026-12-17 production report from an
+Android Chrome 133 PWA whose FCM registration failed on every retry.
+
+- **Verify:** `node CompanioNationPWA.Tests\Js\push-subscription.test.js` ("persistent AbortError classified as push-service-unavailable", "push service not available classified as push-service-unavailable", "unexpected error classified as other", "opt-out classified as other", "kind cleared after success"); `CompanioNationPWA.Tests` (92 passed).
+- **Risk:** push registration failure reporting only; the retry/recovery paths and the successful-subscription path are unchanged. A stale cached `pwa-install.js` without `getPushSubscriptionFailureKind` falls back to the old alerting behaviour (the interop call is caught).
+- **Files:** `CompanioNationPWA\wwwroot\pwa-install.js`, `CompanioNationPWA\CompanioNationSignalRClient.cs`, `CompanioNationPWA\Layout\MainLayout.razor`, `CompanioNationPWA.Tests\Js\push-subscription.test.js`.
+- **Commit:** pending
+
 ### Fixed - named DEFAULT constraints on `cn_email_queue` (database DDL)
 
 `cn_email_queue`'s `status`, `attempt_count`, `next_attempt_at` and `date_created` default constraints are now explicitly named (`DF_cn_email_queue_*`), matching `DF_cn_email_queue_message_kind`. Unnamed defaults receive system-generated names that differ between databases, so the 2026-12-17 promotion's DeployReport saw them as `Drop` while DacFx rebuilt the table to add `message_kind`. The promotion guard now treats a default-constraint drop on a rebuilt table as benign (see `Services\CHANGELOG.md`).

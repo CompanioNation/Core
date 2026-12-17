@@ -130,6 +130,7 @@ async function main() {
         const token = await w.getOrCreatePushSubscription(VAPID);
         check('new subscription created', typeof token === 'string' && token.includes('fcm/send/abc123'), token);
         check('failure cleared after success', w.getPushSubscriptionFailure() === null);
+        check('kind cleared after success', w.getPushSubscriptionFailureKind() === null, String(w.getPushSubscriptionFailureKind()));
     }
 
     // A transient push-service error (the most likely cause of the 2026-10-05 production alert)
@@ -153,6 +154,24 @@ async function main() {
         check('persistent AbortError records reason',
             failure === 'reason=subscribe-failed; name=AbortError; message=Registration failed - push service error',
             failure);
+        // A persistent push-service failure is a device/network condition the client must
+        // classify as non-actionable (breadcrumb, never an error email).
+        check('persistent AbortError classified as push-service-unavailable',
+            w.getPushSubscriptionFailureKind() === 'push-service-unavailable',
+            String(w.getPushSubscriptionFailureKind()));
+    }
+
+    // "Push service not available" is the same device/network condition as a push service error.
+    {
+        const e = new Error('Registration failed - push service not available');
+        e.name = 'AbortError';
+        const reg = makeRegistration({ subscribeErrors: [e, e] });
+        const w = build({ registration: reg });
+        const token = await w.getOrCreatePushSubscription(VAPID);
+        check('push service not available returns null', token === null, String(token));
+        check('push service not available classified as push-service-unavailable',
+            w.getPushSubscriptionFailureKind() === 'push-service-unavailable',
+            String(w.getPushSubscriptionFailureKind()));
     }
 
     // A subscription created with a different applicationServerKey (VAPID rotation) must be
@@ -190,6 +209,7 @@ async function main() {
         const token = await w.getOrCreatePushSubscription(VAPID);
         check('opt-out returns null', token === null);
         check('opt-out recorded', w.getPushSubscriptionFailure() === 'reason=opted-out', w.getPushSubscriptionFailure());
+        check('opt-out classified as other', w.getPushSubscriptionFailureKind() === 'other', String(w.getPushSubscriptionFailureKind()));
         check('opt-out does not subscribe', reg.subscribeCalls === 0);
     }
 
@@ -202,6 +222,7 @@ async function main() {
         check('unexpected error recorded',
             w.getPushSubscriptionFailure() === 'reason=subscribe-failed; name=TypeError; message=applicationServerKey is not valid',
             w.getPushSubscriptionFailure());
+        check('unexpected error classified as other', w.getPushSubscriptionFailureKind() === 'other', String(w.getPushSubscriptionFailureKind()));
     }
 
     // navigator.serviceWorker.ready used to be awaited unbounded, so a missing active registration

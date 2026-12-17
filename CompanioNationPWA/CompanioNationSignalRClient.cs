@@ -1495,10 +1495,23 @@ namespace CompanioNationPWA
                     if (Interlocked.Exchange(ref _webPushFailureAlerted, 1) == 0)
                     {
                         string? browserFailure = await GetPushSubscriptionFailureAsync();
-                        await LogError(
-                            "[Push] Push registration FAILED despite notification permission being GRANTED — this user will not receive push notifications. Investigate immediately.",
-                            null,
-                            $"capability={capability}; browserFailure={browserFailure ?? "none recorded"}; interopError={_lastPushTokenError ?? "none"}");
+
+                        // A browser push-service failure (FCM/GCM registration refused or
+                        // unreachable) is a device/network condition — no Play Services, a blocked
+                        // push service, broken push registration — that no app code can fix.
+                        // Record a breadcrumb; emailing the developer about one device's push
+                        // service cannot lead to a fix and only spends the error-email budget.
+                        if (await GetPushSubscriptionFailureKindAsync() == "push-service-unavailable")
+                        {
+                            await LogInfo($"[Push] Push registration failed because the browser's push service is unavailable ({browserFailure ?? "no detail"}) — non-actionable device/network environment, not emailed.");
+                        }
+                        else
+                        {
+                            await LogError(
+                                "[Push] Push registration FAILED despite notification permission being GRANTED — this user will not receive push notifications. Investigate immediately.",
+                                null,
+                                $"capability={capability}; browserFailure={browserFailure ?? "none recorded"}; interopError={_lastPushTokenError ?? "none"}");
+                        }
                     }
                     else
                     {
@@ -1572,6 +1585,23 @@ namespace CompanioNationPWA
             catch (Exception ex)
             {
                 Console.WriteLine($"[Push] Could not read push subscription failure reason: {ex.Message}");
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// Reads the browser-side classification of the last failed subscription attempt
+        /// ('push-service-unavailable' | 'other'), or null when none was recorded.
+        /// </summary>
+        private async Task<string?> GetPushSubscriptionFailureKindAsync()
+        {
+            try
+            {
+                return await _jsRuntime.InvokeAsync<string?>("window.getPushSubscriptionFailureKind");
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[Push] Could not read push subscription failure kind: {ex.Message}");
                 return null;
             }
         }

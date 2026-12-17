@@ -202,6 +202,18 @@ window.setPushOptOut = function (optedOut) {
     }
 };
 
+// Classifies a recorded subscription failure so the client can branch on it without
+// re-parsing the diagnostic text. 'push-service-unavailable' means the browser's own
+// push service (FCM/GCM) refused or could not be reached — a device/network condition
+// (no Play Services, blocked push service, broken push registration) that no app code
+// can fix, so it is recorded as a breadcrumb and never emailed.
+function _cnClassifyPushFailure(error) {
+    if (error && error.name === 'AbortError' && /push service (error|not available)/i.test(error.message || '')) {
+        return 'push-service-unavailable';
+    }
+    return 'other';
+}
+
 // Records WHY the last Web Push subscription attempt failed, so the client's connect-time
 // validation can report an actionable reason instead of a bare "registration failed".
 // The browser error itself is only console.error'd and never reaches the server otherwise.
@@ -210,11 +222,19 @@ window._cnPushFailure = null;
 function _cnRecordPushFailure(reason, error) {
     window._cnPushFailure = {
         reason: reason,
+        kind: _cnClassifyPushFailure(error),
         name: (error && error.name) ? String(error.name) : null,
         message: (error && error.message) ? String(error.message) : null
     };
     console.warn('[Push] Push subscription failure recorded:', window._cnPushFailure);
 }
+
+// Structured classification of the last recorded failure ('push-service-unavailable' |
+// 'other'), or null when the last attempt succeeded (or none has run). Lets the client
+// tell a non-actionable device push-service failure from a genuine registration bug.
+window.getPushSubscriptionFailureKind = function () {
+    return window._cnPushFailure ? window._cnPushFailure.kind : null;
+};
 
 // Compact single-line form of the last recorded failure, or null when the last attempt
 // succeeded (or none has run). Read by CompanioNationSignalRClient for its error report.
