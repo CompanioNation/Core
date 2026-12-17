@@ -44,6 +44,15 @@ Rules:
 
 ## Unreleased
 
+### Fixed - named DEFAULT constraints on `cn_email_queue` (database DDL)
+
+`cn_email_queue`'s `status`, `attempt_count`, `next_attempt_at` and `date_created` default constraints are now explicitly named (`DF_cn_email_queue_*`), matching `DF_cn_email_queue_message_kind`. Unnamed defaults receive system-generated names that differ between databases, so the 2026-12-17 promotion's DeployReport saw them as `Drop` while DacFx rebuilt the table to add `message_kind`. The promotion guard now treats a default-constraint drop on a rebuilt table as benign (see `Services\CHANGELOG.md`).
+
+- `Verify:` build `Core\CompanioNationDB\CompanioNationDB.csproj`; after the next CI staging publish, `sys.default_constraints` on `cn_email_queue` reads `DF_cn_email_queue_*`.
+- `Risk:` constraint rename only; column defaults and behaviour are unchanged. The schema promoted to production on 2026-12-17 (`26.12.17.1627`) still carries the system-generated names and converges on the next promotion.
+- `Files:` `CompanioNationDB\dbo\Tables\cn_email_queue.sql`.
+- `Commit:` pending
+
 ### Added - background tab-cache preloading and in-flight cache writes
 
 Two mechanisms keep every tab's cache warm without requiring the user to sit on the tab:
