@@ -44,6 +44,26 @@ public class VersionSkewReportingTests
         Assert.True(Exposed.IsVersionSkewReport("Client exception", ex, null, versionMismatch: false));
     }
 
+    [Fact]
+    public void WhenDynamicModuleImportFailsThenItIsVersionSkew()
+    {
+        // Exact production shape: a stale-cached or transiently unreachable collocated module.
+        var ex = new JSException(
+            "Failed to fetch dynamically imported module: https://companionation.com/Components/FeedbackButton.razor.js");
+
+        Assert.True(Exposed.IsVersionSkewReport(
+            "Client exception", ex, "JS module import failed: /Components/FeedbackButton.razor.js", versionMismatch: false));
+    }
+
+    [Fact]
+    public void WhenDynamicModuleImportFailureIsOnlyInAdditionalInfoThenItIsVersionSkew()
+    {
+        Assert.True(Exposed.IsVersionSkewReport(
+            "Client exception", null,
+            "Failed to fetch dynamically imported module: /Components/FeedbackButton.razor.js",
+            versionMismatch: false));
+    }
+
     [Theory]
     // (b) Whole-bundle skew: contract-shaped failures from a stale bundle.
     [InlineData(typeof(HubException))]

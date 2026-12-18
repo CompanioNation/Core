@@ -44,6 +44,22 @@ Rules:
 
 ## Unreleased
 
+### Changed - failed dynamic JS module imports are version-skew breadcrumbs, not error emails
+
+`JsInteropExtensions.ImportModuleAsync` already degrades gracefully when a collocated JS
+module cannot be fetched (stale service-worker cache after a deploy, connectivity blip), but
+it reported the `JSException` through `SignalRClient.LogError`, which emailed the developer.
+The `"Failed to fetch dynamically imported module"` text is now recognised by
+`IsStaleAssetJsMessage`, so `LogError` raises the update-available prompt and writes one
+`LogInfo` breadcrumb instead of buffering/emailing. Motivated by the 2026-12-17 production
+report from an Android Chrome PWA at the deployed version whose
+`/Components/FeedbackButton.razor.js` import failed.
+
+- **Verify:** `VersionSkewReportingTests.WhenDynamicModuleImportFailsThenItIsVersionSkew`, `VersionSkewReportingTests.WhenDynamicModuleImportFailureIsOnlyInAdditionalInfoThenItIsVersionSkew` (14 passed in the class).
+- **Risk:** every `LogError` report whose message/exception/additional info contains that exact browser text is downgraded to a breadcrumb + toast; other JS interop failures are unchanged. The module still returns `null` so components degrade as before.
+- **Files:** `CompanioNationPWA\CompanioNationSignalRClient.cs`, `CompanioNationPWA.Tests\VersionSkewReportingTests.cs`.
+- **Commit:** pending
+
 ### Changed - browser push-service failures are breadcrumbs, not error emails
 
 A Web Push subscription that fails with the browser's own push-service error

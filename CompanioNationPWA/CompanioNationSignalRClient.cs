@@ -2157,8 +2157,9 @@ namespace CompanioNationPWA
 
         /// <summary>
         /// True when the exception (or its inner chain) is a JS interop "missing member"
-        /// failure: "The value 'window.X' is not a function" or "Could not find 'X'". These
-        /// are stale-asset (deploy-skew) artifacts, not real errors.
+        /// failure ("The value 'window.X' is not a function", "Could not find 'X'") or a
+        /// failed dynamic module fetch ("Failed to fetch dynamically imported module"). These
+        /// are stale-asset (deploy-skew) or transient-fetch artifacts, not real errors.
         /// </summary>
         private static bool IsStaleAssetJsException(string? message, Exception? ex)
         {
@@ -2173,7 +2174,8 @@ namespace CompanioNationPWA
         {
             if (string.IsNullOrWhiteSpace(text)) return false;
             return text.Contains("is not a function", StringComparison.Ordinal)
-                || text.Contains("Could not find '", StringComparison.Ordinal);
+                || text.Contains("Could not find '", StringComparison.Ordinal)
+                || text.Contains("Failed to fetch dynamically imported module", StringComparison.Ordinal);
         }
 
         public async Task LogClientError(ClientErrorReport errorReport)
