@@ -319,11 +319,15 @@ code {
 }
 
 .oauth-logo {
-    font-size: 1.3rem;
-    font-weight: bold;
-    color: #122776;
     margin-bottom: 1.5rem;
-    letter-spacing: 0.02em;
+}
+
+.oauth-logo img {
+    display: block;
+    width: 12rem;
+    max-width: 100%;
+    height: auto;
+    margin: 0 auto;
 }
 
 .oauth-spinner-container {

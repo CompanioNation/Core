@@ -44,6 +44,18 @@ Rules:
 
 ## Unreleased
 
+### Changed - OAuth wait popup uses the official logo image
+
+The OAuth callback wait popup (all provider callbacks plus LINK confirm) showed the plain
+text wordmark `CompanioNation™`. It now renders the official logo image
+(`images/companionation_rounded_background.png`) sized to 12rem wide (height auto,
+`max-width: 100%`, centered) so it scales cleanly on narrow screens.
+
+- **Verify:** Start any OAuth sign-in (or open `/auth/google/callback?code=x&state=y` with no stored state to hit the error state) and confirm the popup card shows the logo image, not the text wordmark, at a proportional size on desktop and mobile widths.
+- **Risk:** shared `.oauth-overlay`/`.oauth-card`/`.oauth-logo` styles in `app.css` are used by all six callback/confirm pages; the `.oauth-logo` text styles were replaced by image sizing rules.
+- **Files:** `CompanioNationPWA\Pages\Auth\{Apple,Facebook,Google,Microsoft,Twitter}Callback.razor`, `CompanioNationPWA\Pages\Auth\LinkConfirm.razor`, `CompanioNationPWA\wwwroot\css\app.css`.
+- **Commit:** pending
+
 ### Changed - failed dynamic JS module imports are version-skew breadcrumbs, not error emails
 
 `JsInteropExtensions.ImportModuleAsync` already degrades gracefully when a collocated JS
