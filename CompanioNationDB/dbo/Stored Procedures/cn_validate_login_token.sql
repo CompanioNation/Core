@@ -11,10 +11,11 @@ BEGIN
 
 	DECLARE @user_id INT;
 
-	-- Look up the user without writing.
+	-- Look up the active user without writing. Deleted accounts never have a valid session.
 	SELECT @user_id = user_id
 	FROM cn_users
-	WHERE login_token = @login_token;
+	WHERE login_token = @login_token
+	  AND is_deleted = 0;
 
 	-- If no rows were returned, raise an error for token timeout or invalid token
 	IF @user_id IS NULL

@@ -44,6 +44,168 @@ Rules:
 
 ## Unreleased
 
+### Database - webhook audit records every event and subscription writes never create accounts (DACPAC changed)
+
+`cn_webhook_events` now records event type, provider event id, email, transaction id, expiry, user id, outcome and raw payload. `cn_log_webhook_event` accepts those fields. `cn_set_subscription_expiry` no longer creates an account for an unknown email; it records the unmatched event and returns `rows_affected = 0` (row count captured before the audit call). Apple/Google/Microsoft subscription procedures also stop creating accounts and record an outcome. The billing webhook entry points append every verified inbound webhook, including unmatched ones, before processing.
+
+- `Verify:` build `Core\CompanioNationDB\CompanioNationDB.csproj` Release without auto-publish; build Services; exercise a webhook with an unknown email and confirm a `cn_webhook_events` row is written and no `cn_users` row is created.
+- `Risk:` schema publish required before the new audit columns/proc are used; the new build gates subscription-by-email writes during the swap window. Cross-reference `Services\CHANGELOG.md`.
+- `Files:` `CompanioNationDB\dbo\Tables\cn_webhook_events.sql`, `CompanioNationDB\dbo\Stored Procedures\cn_log_webhook_event.sql`, `cn_set_subscription_expiry.sql`, `cn_set_apple_subscription.sql`, `cn_set_google_subscription.sql`, `cn_set_microsoft_subscription.sql`, `CompanioNationAPI\Database.cs` (Services controller changes listed in Services).
+- `Commit:` pending
+
+### Security - mandatory emails never carry unsubscribe links
+
+`SendMandatoryEmailAsync` now sends directly with no unsubscribe footer and no `List-Unsubscribe` headers. Welcome, password-reset, email-change, LINK invite and LINK photo mail are mandatory account mail and cannot be unsubscribed from. Only the optional `SendEmailAsync` path attaches unsubscribe machinery, and it now requires the recipient's account id.
+
+- `Verify:` `Services\UiTests` `account.spec.ts` "mandatory email has no unsubscribe link and unsubscribe requires matching account id and email"; `EmailUnsubscribeTests`; build Core API/PWA.
+- `Risk:` existing inbox links from mandatory mail (sent before this change) are no longer minted/valid; there are no optional marketing emails yet, so no backfill was needed.
+- `Files:` `CompanioNationAPI\Stubs\Email.cs`, `CompanioNationAPI\CompanioNationHub.cs`, `CompanioNation.Shared\EmailUnsubscribe.cs`.
+- `Commit:` pending
+
+### Security - optional unsubscribe is bound to both account id and email
+
+`EmailUnsubscribe` now requires a positive account id and an address; email-only tokens are rejected. `cn_set_email_enabled` requires both `@user_id` and `@email` to match the same active account, and `Database.SetEmailEnabledAsync` requires both. There is no email-only fallback.
+
+- `Verify:` `EmailUnsubscribeTests`; `Services\UiTests` `account.spec.ts` mismatch/correct-pair checks; build Core API.
+- `Risk:` any future optional mail caller must pass the account id; mandatory mail does not use unsubscribe at all.
+- `Files:` `CompanioNation.Shared\EmailUnsubscribe.cs`, `CompanioNationAPI\Database.cs`, `CompanioNationAPI\CompanioNationHub.cs`, `CompanioNationAPI\CoreServiceExtensions.cs`, `CompanioNationDB\dbo\Stored Procedures\cn_set_email_enabled.sql`.
+- `Commit:` pending
+
+### Security - database version gates now cover every schema-dependent path
+
+Added the required `RequiresDatabaseUpdate`/`IsSchemaOlderThanAsync` gates to password and OAuth login, signup, unsubscribe hub + REST endpoint, LINK confirmation, deletion and subscription-by-email writes. `cn_create_new_user` keeps `verification_code` as its first result column for old callers and adds `user_id` second.
+
+- `Verify:` build Core API/PWA/Services/DB; existing UI journeys exercise the gated paths on the current schema.
+- `Risk:` during the short promotion swap window these paths return the soft `DatabaseUpdateInProgress` result instead of touching the old schema; that is the intended behavior.
+- `Files:` `CompanioNationAPI\DatabaseUpdateState.cs`, `CompanioNationAPI\Database.cs`, `CompanioNationAPI\CompanioNationHub.cs`, `CompanioNationAPI\CoreServiceExtensions.cs`, `CompanioNationDB\dbo\Stored Procedures\cn_create_new_user.sql`.
+- `Commit:` pending
+
+### Changed - LINK confirmation never creates a login token or session
+
+`cn_confirm_link` confirms using only the code and returns no login token. It locks both users and rejects deleted accounts. `cn_validate_login_token` now requires `is_deleted = 0`. The hub/client return a boolean success and the confirmation page shows a success message instead of logging the recipient in.
+
+- `Verify:` `Services\UiTests` `discovery.spec.ts` "LINK email invite confirms, shows linked user, confirms and rejects pending photos" (anonymous confirmation, no `loginGuid`, no `login_token`).
+- `Risk:` non-members can validate a LINK but must log in or create an account to view it; existing LINK tests updated.
+- `Files:` `CompanioNationDB\dbo\Stored Procedures\cn_confirm_link.sql`, `cn_validate_login_token.sql`, `CompanioNationAPI\Database.cs`, `CompanioNationAPI\CompanioNationHub.cs`, `CompanioNationPWA\ICompanioNationSignalRClient.cs`, `CompanioNationPWA\CompanioNationSignalRClient.cs`, `CompanioNationPWA\Pages\Auth\LinkConfirm.razor`, `CompanioNationPWA\Resources\SharedStrings*.resx`, `CompanioNationPWA.Tests\Fakes\FakeCompanioNationSignalRClient.cs`.
+- `Commit:` pending
+
+### Fixed - password login is bound to the verified account id
+
+`cn_login` accepts an optional `@user_id`; password login passes the id whose password was verified and fails if that row no longer matches the email and is active. This closes the delete-and-recreate race that could issue a session for a different account.
+
+- `Verify:` `Services\UiTests` `account.spec.ts` "password login rejects a verified account id that no longer matches the email"; build Core API.
+- `Risk:` login is gated on the account-safety schema version during the swap window; old callers that omit `@user_id` remain compatible.
+- `Files:` `CompanioNationDB\dbo\Stored Procedures\cn_login.sql`, `CompanioNationAPI\Database.cs`, `CompanioNationAPI\CompanioNationHub.cs`.
+- `Commit:` pending
+
+### Changed - account deletion warns about an active subscription
+
+The delete-account warning now tells a subscribed user that the subscription must be cancelled separately, with a link to the subscription management control. Strings are localized in all six cultures.
+
+- `Verify:` `Services\UiTests` `account.spec.ts` delete/recreate journey asserts the warning and link; build PWA.
+- `Risk:` deleting still clears the account; the warning does not cancel billing for store-managed subscriptions.
+- `Files:` `CompanioNationPWA\Pages\Settings.razor`, `CompanioNationPWA\Resources\Pages\Settings*.resx`.
+- `Commit:` pending
+
+### Security - unsubscribe links are account-scoped
+
+The emailed unsubscribe token now carries the recipient's account id in addition to the email
+(packed into the same AES-GCM payload). `cn_set_email_enabled` opts out by user_id when present,
+falling back to email only for non-account mail (LINK invites). A stale token from a deleted
+account can no longer opt out a later account that reuses the same email — closing a
+denial-of-service vector against email marketing. The `Email` facade and the signup/resend/
+email-change welcome paths now pass the account id where it is known.
+
+- `Verify:` `Services\UiTests` `account.spec.ts` "unsubscribe link from a queued email opts out and a replayed token is rejected softly"; `dotnet build Core\CompanioNationAPI\CompanioNationAPI.csproj`.
+- `Risk:` any user-facing email sent without a known account id (password reset, LINK invite, photo) still falls back to email matching. Pre-existing 30-day tokens (email-only payload) are rejected as invalid after this change.
+- `Files:` `CompanioNation.Shared\EmailUnsubscribe.cs`, `CompanioNationAPI\Stubs\Email.cs`, `CompanioNationAPI\Database.cs`, `CompanioNationAPI\CoreServiceExtensions.cs`, `CompanioNationAPI\CompanioNationHub.cs`, `CompanioNationDB\dbo\Stored Procedures\cn_set_email_enabled.sql`.
+- `Commit:` pending
+
+### Changed - legacy soft-deleted rows are no longer retired in-line
+
+The lazy tombstoning of legacy soft-deleted rows (is_deleted = 1, original email) was removed
+from `cn_create_new_user`, `cn_login`, `cn_login_apple`, and `cn_link_email`. Those paths now
+simply look up active rows (`is_deleted = 0`) and let the email UNIQUE constraint block reuse,
+so a legacy row's email stays blocked (clean `100005`) until a one-time migration tombstones it.
+The migration is a separate operator step — see the master instructions "Pending Post-Promotion
+Migration".
+
+- `Verify:` `Services\UiTests` `account.spec.ts` "reserved .invalid suffix is rejected and legacy deleted rows are never reactivated"; `dotnet build Core\CompanioNationDB\CompanioNationDB.csproj -c Release -p:AutoPublishDatabaseOnBuild=false`.
+- `Risk:` until the migration runs, a legacy soft-deleted address cannot be re-registered (it is reported as already taken). The email UNIQUE constraint is the enforcement point.
+- `Files:` `CompanioNationDB\dbo\Stored Procedures\cn_create_new_user.sql`, `cn_login.sql`, `cn_login_apple.sql`, `cn_link_email.sql`, `UiTests\app-tests\account.spec.ts` (Services).
+- `Commit:` pending
+
+### Database - subscription/payment audit ledger (DACPAC changed)
+
+New append-only `cn_webhook_events` table plus `cn_log_webhook_event` procedure record every
+subscription/payment state change (provider, email, transaction id, expiry) from the four
+subscription procedures. The ledger is never touched by account deletion, so a "I paid, where's
+my subscription?" dispute is answerable after the account is tombstoned.
+
+- `Verify:` `dotnet build Core\CompanioNationDB\CompanioNationDB.csproj -c Release -p:AutoPublishDatabaseOnBuild=false`; confirm a row lands in `cn_webhook_events` after any subscription write.
+- `Risk:` additive only; writes the new table via `cn_log_webhook_event`. DACPAC changed; staging republish required (schema skew stops the app if it does not match).
+- `Files:` `CompanioNationDB\dbo\Tables\cn_webhook_events.sql`, `CompanioNationDB\dbo\Stored Procedures\cn_log_webhook_event.sql`, `cn_set_apple_subscription.sql`, `cn_set_google_subscription.sql`, `cn_set_microsoft_subscription.sql`, `cn_set_subscription_expiry.sql`.
+- `Commit:` pending
+
+### Security - LINK confirmation can no longer re-authenticate a deleted account
+
+`cn_confirm_link` mints a fresh login token for the invitee: this is the intentional
+"magic link" that lets a non-member accept an emailed LINK invite using only the code. A stale
+invite confirmed after the invitee had deleted their account wrote a token onto the deleted
+`cn_users` row and handed the "Deleted User" ghost a live session. The procedure now refuses to
+confirm (and never issues a token) when the invitee's row has `is_deleted = 1`.
+
+- `Verify:` `dotnet build Core\CompanioNationDB\CompanioNationDB.csproj -c Release -p:AutoPublishDatabaseOnBuild=false`. Runtime: `Services\UiTests` `discovery.spec.ts` "LINK email invite confirms, shows linked user..." still passes (the non-member magic-link path is unchanged). A future case should delete the invitee before confirming and assert the confirm errors and no `login_token` is issued.
+- `Risk:` shared by the whole email-invite accept path. The magic-link token issued to non-member placeholders is intentional and unchanged; only the `is_deleted = 1` invitee is blocked.
+- `Files:` `CompanioNationDB\dbo\Stored Procedures\cn_confirm_link.sql`.
+- `Commit:` pending
+
+### Fixed - deletion no longer docks the survivor's ranking; identity floor and promotion-window gate corrected
+
+Three corrections to the permanent-deletion change:
+
+- `cn_delete_profile` no longer reverses confirmed-photo karma. The old loop subtracted 2
+  from BOTH users for each confirmed photo of the deleted subject, so deleting a user also
+  reduced the surviving linked user's ranking. Photos are still deleted (privacy cleanup)
+  and their blob guids returned for Azure cleanup, but no ranking changes.
+- The identity reseed floor is now `RESEED 1001` (was 1000), so a fresh database's first
+  generated ID is 1001 — outside the reserved 0-1000 range — instead of 1000.
+- `DeleteProfile` and `AdminDeleteProfile` are gated on
+  `RequiresDatabaseUpdate("26.12.20.0")`. During the promotion swap window (new build
+  running against the old soft-delete proc) deletion returns the soft
+  `DatabaseUpdateInProgress` (600001) result instead of soft-deleting, closing the window
+  where a delete could be reactivated.
+
+- `Verify:` `dotnet build Core\CompanioNationDB\CompanioNationDB.csproj -c Release -p:AutoPublishDatabaseOnBuild=false` and `dotnet build Core\CompanioNationAPI\CompanioNationAPI.csproj`. Runtime: delete a LINKed user and confirm the survivor's `ranking` is unchanged; confirm a fresh empty DB's first `cn_users` id is 1001. The gate is exercised when `cn_db_version` < 26.12.20.0 (a slot on the old schema).
+- `Risk:` removing karma reversal means survivors keep +2 per confirmed photo after their partner deletes; the single-photo path (`cn_delete_user_photo`) still reverses karma, so the two paths now differ by design (profile deletion is permanent, photo deletion is not). Gating deletion makes it briefly unavailable (soft banner) during a promotion swap.
+- `Files:` `CompanioNationDB\dbo\Stored Procedures\cn_delete_profile.sql`, `CompanioNationDB\Post-Deployment\Script.PostDeployment.sql`, `CompanioNationAPI\CompanioNationHub.cs`. Services counterpart (promotion seed) in `Services\CHANGELOG.md`.
+- `Commit:` pending
+
+### Fixed - deleting a profile permanently retires it instead of allowing a recreated account to inherit it
+
+Account deletion previously soft-deleted and scrubbed the `cn_users` row, but re-registration and
+login reactivated that same row, so the new account inherited the old `user_id`'s badges,
+messages, LINK reviews, ranking and CompanioNita history. Deletion now permanently retires the
+row inside `cn_delete_profile`: it sets the name to `Deleted User`, appends
+`.<user_id>.invalid` to the email, clears credentials/OAuth/payment identifiers and active
+profile fields, deletes the user's photos, and marks the row deleted. Messages, connections,
+reviews, ratings, rankings, badges and CompanioNita records stay on the original `user_id`, and
+existing history views show `Deleted User` and the existing generic-profile photo fallback.
+
+`cn_create_new_user`, `cn_login` and `cn_login_apple` no longer reactivate deleted rows. Reusing
+an email creates a fresh `user_id` with no inherited state; legacy soft-deleted rows still
+holding the original address are tombstoned on first signup/OAuth/Apple sign-in. Real account
+emails ending in `.invalid` are rejected by API validation, the login UI and the SQL
+creation/email-change procedures. `cn_users.email` is widened to `NVARCHAR(512)` for tombstones,
+and the post-deployment/promotion SQL lifts the next generated ID above
+the reserved 0-1000 range without changing existing legacy IDs. DACPAC changed; staging not yet
+republished.
+
+- `Verify:` `Services\UiTests` — `account.spec.ts` "deleting a profile and recreating the account preserves history under Deleted User without inheriting it", "reserved .invalid suffix is rejected and legacy deleted rows are retired instead of reactivated", and the updated deletion/admin tests. `dotnet build Core\CompanioNationDB\CompanioNationDB.csproj -c Release -p:AutoPublishDatabaseOnBuild=false`.
+- `Risk:` shared by self-delete (`DeleteProfile`) and admin delete (`AdminDeleteProfile`). Existing active accounts whose email already ends in `.invalid` would be blocked by the new validation; run a read-only preflight on staging and production before rollout. Subscription/webhook behavior for deleted accounts was not changed and still needs a product decision. Tombstone conversion is lazy for already soft-deleted rows.
+- `Files:` `CompanioNationDB\dbo\Stored Procedures\cn_delete_profile.sql`, `cn_create_new_user.sql`, `cn_login.sql`, `cn_login_apple.sql`, `cn_link_email.sql`, `cn_request_email_change.sql`, `cn_confirm_email_change.sql`, `cn_get_user.sql`, `CompanioNationDB\dbo\Tables\cn_users.sql`, `CompanioNationDB\CompanioNationDB.csproj`, `CompanioNationDB\Post-Deployment\Script.PostDeployment.sql`, `CompanioNationAPI\Database.cs`, `CompanioNationPWA\Layout\Login.razor`, `CompanioNationAPI\CompanioNationHub.cs`, `CompanioNation.Shared\SharedTypes.cs`.
+- `Commit:` pending
+
 ### Changed - OAuth wait popup uses the official logo image
 
 The OAuth callback wait popup (all provider callbacks plus LINK confirm) showed the plain

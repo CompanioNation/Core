@@ -35,7 +35,7 @@ public class DatabaseInputValidationTests
     {
         var db = new Database();
 
-        string? result = await db.CreateNewUserAsync(null!, "password", "1.2.3.4");
+        var result = await db.CreateNewUserAsync(null!, "password", "1.2.3.4");
 
         Assert.Null(result);
     }
@@ -45,7 +45,7 @@ public class DatabaseInputValidationTests
     {
         var db = new Database();
 
-        string? result = await db.CreateNewUserAsync("user@example.com", null!, "1.2.3.4");
+        var result = await db.CreateNewUserAsync("user@example.com", null!, "1.2.3.4");
 
         Assert.Null(result);
     }

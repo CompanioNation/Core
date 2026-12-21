@@ -55,28 +55,28 @@ public static class Email
     /// <see cref="UserDetails.EmailsEnabled"/> - never by re-querying the database. Attaches
     /// the one-click <c>List-Unsubscribe</c> headers and footer link.
     /// </summary>
-    public static Task<bool> SendEmailAsync(string to, string subject, string textBody, string htmlBody, bool emailsEnabled = true)
+    public static Task<bool> SendEmailAsync(string to, string subject, string textBody, string htmlBody, bool emailsEnabled, int userId)
     {
         // Recipient unsubscribed: skip. Report success so callers never surface a
         // failure for a user who asked not to be emailed.
         if (!emailsEnabled) return Task.FromResult(true);
 
-        return SendUserFacingAsync(to, subject, textBody, htmlBody);
+        return SendUserFacingAsync(to, subject, textBody, htmlBody, userId);
     }
 
     /// <summary>
     /// Sends a MANDATORY USER-FACING email (signup verification, welcome, password reset,
-    /// email change, and anything the user explicitly requested). This path ALWAYS sends and
-    /// NEVER consults the opt-out flag - unsubscribing must never lock a user out of
-    /// account-critical mail. The unsubscribe header/footer are still attached so the
-    /// user can opt out of future OPTIONAL mail.
+    /// email change, and anything the user explicitly requested). This path ALWAYS sends,
+    /// NEVER consults the opt-out flag, and carries NO unsubscribe header/footer: mandatory
+    /// account mail cannot be unsubscribed from. Only optional user-facing mail carries
+    /// unsubscribe machinery.
     /// </summary>
     public static Task<bool> SendMandatoryEmailAsync(string to, string subject, string textBody, string htmlBody)
-        => SendUserFacingAsync(to, subject, textBody, htmlBody);
+        => Implementation.SendEmailAsync(to, subject, textBody, htmlBody, kind: EmailMessageKind.UserFacing);
 
-    private static Task<bool> SendUserFacingAsync(string to, string subject, string textBody, string htmlBody)
+    private static Task<bool> SendUserFacingAsync(string to, string subject, string textBody, string htmlBody, int userId)
     {
-        string? token = EmailUnsubscribe.CreateToken(to, LinkSecret);
+        string? token = EmailUnsubscribe.CreateToken(userId, to, LinkSecret);
         return Implementation.SendEmailAsync(
             to,
             subject,

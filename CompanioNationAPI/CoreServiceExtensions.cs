@@ -141,13 +141,18 @@ public static class CoreServiceExtensions
     {
         return app.MapPost("/api/unsubscribe/{token}", async (string token, Database db) =>
         {
+            if (await db.IsSchemaOlderThanAsync(DatabaseUpdateState.AccountSafetyMinimumSchemaVersion))
+                return Results.Problem(
+                    "CompanioNation is applying a database update. Please try again in a few minutes.",
+                    statusCode: StatusCodes.Status503ServiceUnavailable);
+
             string secret = Environment.GetEnvironmentVariable(SecureUrlPayload.SecretEnvironmentVariable) ?? string.Empty;
-            if (!EmailUnsubscribe.TryOpenToken(token, secret, out string? email))
+            if (!EmailUnsubscribe.TryOpenToken(token, secret, out int userId, out string? email))
                 // 410 Gone: the link is real but expired/consumed — an expected outcome,
                 // not a server error. Mail clients treat 2xx/410 as a successful opt-out.
                 return Results.Problem("This unsubscribe link is invalid or has expired.", statusCode: StatusCodes.Status410Gone);
 
-            bool ok = await db.SetEmailEnabledAsync(email!, false);
+            bool ok = await db.SetEmailEnabledAsync(userId, email!, false);
             if (!ok)
                 return Results.Problem("Could not update email preferences.", statusCode: StatusCodes.Status500InternalServerError);
 

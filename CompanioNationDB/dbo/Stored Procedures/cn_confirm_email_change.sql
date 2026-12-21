@@ -38,6 +38,11 @@ BEGIN
 		THROW 50001, 'Invalid or expired verification code.', 1;
 	END;
 
+	IF (@new_email LIKE N'%.invalid')
+	BEGIN;
+		THROW 50001, 'Invalid email format.', 1;
+	END;
+
 	-- Re-check uniqueness just before swapping. The email column has a UNIQUE
 	-- constraint, so any existing row (active or soft-deleted) blocks the change.
 	IF EXISTS (SELECT 1 FROM cn_users WHERE email = @new_email AND user_id <> @user_id)

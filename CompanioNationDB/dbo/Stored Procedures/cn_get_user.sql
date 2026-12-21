@@ -1,6 +1,6 @@
 ﻿CREATE PROCEDURE [dbo].[cn_get_user]
 	@user_id int = NULL,
-	@email nvarchar(255) = NULL
+	@email nvarchar(512) = NULL
 AS
 BEGIN
 	SET NOCOUNT ON;

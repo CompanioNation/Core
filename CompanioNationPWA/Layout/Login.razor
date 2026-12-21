@@ -261,6 +261,8 @@
     private bool IsValidEmail(string email)
     {
         email = email.Trim(); // Trim whitespace
+        if (email.Length > 255 || email.EndsWith(".invalid", StringComparison.OrdinalIgnoreCase))
+            return false;
         var emailPattern = @"^[^@\s]+@[^@\s]+\.[^@\s]+$";
         return Regex.IsMatch(email, emailPattern);
     }

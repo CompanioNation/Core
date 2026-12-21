@@ -196,6 +196,12 @@
   <data name="Settings_DeleteUndo" xml:space="preserve">
 	<value>この操作は取り消せません。</value>
   </data>
+  <data name="Settings_DeleteSubscriptionWarning" xml:space="preserve">
+	<value>有効なサブスクリプションがあります。別途キャンセルしないと、アカウント削除後も請求が続く場合があります。</value>
+  </data>
+  <data name="Settings_DeleteManageSubscription" xml:space="preserve">
+	<value>サブスクリプションを管理またはキャンセル</value>
+  </data>
   <data name="Settings_HideInstead" xml:space="preserve">
 	<value>代わりにプロフィールを非表示にする</value>
   </data>

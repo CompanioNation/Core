@@ -1,6 +1,6 @@
 ﻿CREATE TABLE [dbo].[cn_users] (
     [user_id]          INT              IDENTITY (1, 1) NOT NULL,
-    [email]            NVARCHAR(255)   NOT NULL UNIQUE,
+    [email]            NVARCHAR(512)   NOT NULL UNIQUE,
     [password]         NVARCHAR(255)   NULL,
     [is_administrator] BIT              NOT NULL DEFAULT 0,
     [login_token]             UNIQUEIDENTIFIER NULL,
@@ -55,10 +55,10 @@
     [email_delivery_error] NVARCHAR(512) NULL DEFAULT NULL,
     [email_delivery_timestamp] DATETIME NULL DEFAULT NULL,
     -- 1 = user may receive CompanioNation email; 0 = unsubscribed (no mail will be
-    -- sent). Always reset to 1 when an account is newly created or reactivated.
+    -- sent). Defaults to 1 when an account is created.
     [emails_enabled] BIT NOT NULL DEFAULT 1,
     -- 1 = user wants to be notified about local in-person CompanioNation events.
-    -- Defaults to YES so every new (and reactivated) account is opted in, and is
+    -- Defaults to YES so every new account is opted in, and is
     -- edited from EnterBasicInfo / Settings via cn_update_user_info.
     [notify_local_events] BIT NOT NULL DEFAULT 1,
     -- Per-user daily allowance for premium CompanioNita queries: a counter plus the UTC day

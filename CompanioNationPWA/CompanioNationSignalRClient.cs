@@ -3277,23 +3277,18 @@ return result.ErrorCode;
             }
         }
 
-        /// <summary>Confirms an emailed LINK invitation and logs the recipient in.</summary>
-        public async Task<ResponseWrapper<UserDetails>> ConfirmEmailLinkAsync(string verificationCode)
+        /// <summary>Confirms an emailed LINK invitation without logging the recipient in.</summary>
+        public async Task<ResponseWrapper<bool>> ConfirmEmailLinkAsync(string verificationCode)
         {
             try
             {
                 await Initialize();
-                ResponseWrapper<UserDetails> result = await InvokeHubAsync<UserDetails>("ConfirmEmailLink", new ConfirmEmailLinkRequest { VerificationCode = verificationCode, ClientVersion = Util.GetCurrentVersion() });
-                if (result.IsSuccess)
-                {
-                    await DoLogin(result);
-                }
-                return result;
+                return await InvokeHubAsync<bool>("ConfirmEmailLink", new ConfirmEmailLinkRequest { VerificationCode = verificationCode, ClientVersion = Util.GetCurrentVersion() });
             }
             catch (Exception ex)
             {
                 await LogError(ex, "ConfirmEmailLinkAsync()");
-                return ResponseWrapper<UserDetails>.Fail(ex.HResult, ex.Message);
+                return ResponseWrapper<bool>.Fail(ex.HResult, ex.Message);
             }
         }
 

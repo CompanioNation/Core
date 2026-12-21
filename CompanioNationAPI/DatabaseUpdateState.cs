@@ -16,6 +16,14 @@ namespace CompanioNationAPI;
 /// </remarks>
 public static class DatabaseUpdateState
 {
+    /// <summary>
+    /// Schema release that introduced permanent account deletion, account-scoped
+    /// unsubscribe, no-token LINK confirmation, login user-id binding, webhook auditing
+    /// and webhook no-account-creation. Every method that depends on any of these must
+    /// call the database-version gate before touching the database.
+    /// </summary>
+    public const string AccountSafetyMinimumSchemaVersion = "26.12.20.0";
+
     private static volatile string? _currentVersion;
     private static volatile bool _inProgress;
 

@@ -53,6 +53,8 @@
   <data name="Auth_SigningIn" xml:space="preserve"><value>Connexion avec {0}…</value></data>
   <data name="Auth_Hint" xml:space="preserve"><value>Cela ne prendra qu'un instant.</value></data>
   <data name="Auth_SomethingWrong" xml:space="preserve"><value>Une erreur s'est produite</value></data>
+  <data name="Auth_LinkConfirmed" xml:space="preserve"><value>LINK confirmé</value></data>
+  <data name="Auth_LinkConfirmedBody" xml:space="preserve"><value>Le LINK a été confirmé. Vous pouvez maintenant vous connecter ou créer un compte.</value></data>
   <data name="Auth_AltHint" xml:space="preserve"><value>Vous pouvez réessayer ou continuer avec une autre méthode de connexion.</value></data>
   <data name="Auth_UseEmailInstead" xml:space="preserve"><value>Utiliser l'e-mail ou le mot de passe à la place</value></data>
   <data name="Auth_FacebookEmailMissing" xml:space="preserve"><value>Facebook n'a pas fourni d'adresse e-mail. Vérifiez votre adresse e-mail et vos autorisations Facebook, ou utilisez une autre option de connexion.</value></data>

@@ -196,6 +196,12 @@
   <data name="Settings_DeleteUndo" xml:space="preserve">
 	<value>This action cannot be undone.</value>
   </data>
+  <data name="Settings_DeleteSubscriptionWarning" xml:space="preserve">
+	<value>You have an active subscription. You must cancel it separately, or you may continue to be billed after your account is deleted.</value>
+  </data>
+  <data name="Settings_DeleteManageSubscription" xml:space="preserve">
+	<value>Manage or cancel your subscription</value>
+  </data>
   <data name="Settings_HideInstead" xml:space="preserve">
 	<value>Hide My Profile Instead</value>
   </data>

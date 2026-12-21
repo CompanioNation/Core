@@ -1,3 +1,10 @@
+-- =============================================
+-- LINK invite confirmation. Code-only confirmation works for non-members, but
+-- it NEVER creates a session or a login token: login tokens are minted only by
+-- the user-initiated login procedures (cn_login / cn_login_apple). Deleted
+-- accounts can never be confirmed.
+-- =============================================
+
 CREATE PROCEDURE [dbo].[cn_confirm_link]
     @verification_code UNIQUEIDENTIFIER
 AS
@@ -38,9 +45,17 @@ BEGIN
                                      WHERE user1 = @user2 AND user2 = @user1 AND confirmed = 1)
         BEGIN
             -- Return indication that it was already confirmed
-            SELECT 'already_confirmed' AS status, NULL AS login_token, NULL AS user_id, NULL AS name;
+            SELECT 'already_confirmed' AS status, (SELECT name FROM cn_users WHERE user_id = @user1) AS initiator_name;
             COMMIT TRANSACTION;
             RETURN;
+        END;
+
+        -- Neither party may be a deleted account. Lock both user rows so a concurrent
+        -- deletion cannot slip between this check and the confirmation updates.
+        IF NOT EXISTS (SELECT 1 FROM cn_users WITH (UPDLOCK, HOLDLOCK) WHERE user_id = @user1 AND is_deleted = 0)
+           OR NOT EXISTS (SELECT 1 FROM cn_users WITH (UPDLOCK, HOLDLOCK) WHERE user_id = @user2 AND is_deleted = 0)
+        BEGIN
+            THROW 500007, 'Link invitation not found or expired', 1;
         END;
 
         -- Check expiry
@@ -59,21 +74,10 @@ BEGIN
         SET ranking = ranking + 2
         WHERE user_id IN (@user1, @user2);
 
-        -- Generate a login token for the target user (user2)
-        DECLARE @login_token UNIQUEIDENTIFIER = CAST(CRYPT_GEN_RANDOM(16) AS UNIQUEIDENTIFIER);
-        UPDATE cn_users
-        SET login_token = @login_token, last_login = GETUTCDATE()
-        WHERE user_id = @user2;
-
-        -- Return success with login token and user details
+        -- Return success without creating or exposing a login token.
         SELECT
             'confirmed' AS status,
-            @login_token AS login_token,
-            u.user_id,
-            u.name,
-            (SELECT name FROM cn_users WHERE user_id = @user1) AS initiator_name
-        FROM cn_users u
-        WHERE u.user_id = @user2;
+            (SELECT name FROM cn_users WHERE user_id = @user1) AS initiator_name;
 
         COMMIT TRANSACTION;
     END TRY

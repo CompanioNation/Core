@@ -196,6 +196,12 @@
   <data name="Settings_DeleteUndo" xml:space="preserve">
 	<value>此操作无法撤销。</value>
   </data>
+  <data name="Settings_DeleteSubscriptionWarning" xml:space="preserve">
+	<value>您有一个有效订阅。您需要单独取消，否则删除账户后可能仍会继续收费。</value>
+  </data>
+  <data name="Settings_DeleteManageSubscription" xml:space="preserve">
+	<value>管理或取消您的订阅</value>
+  </data>
   <data name="Settings_HideInstead" xml:space="preserve">
 	<value>改为隐藏我的资料</value>
   </data>

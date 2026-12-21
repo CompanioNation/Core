@@ -167,9 +167,9 @@
             </div>
         }
 
-        @if (SignalRClient.CurrentUser.SubscriptionExpiry.HasValue && SignalRClient.CurrentUser.SubscriptionExpiry.Value > DateTime.UtcNow)
+        @if (HasActiveSubscription)
         {
-            <div class="subscription-section">
+            <div class="subscription-section" id="subscription-section">
                 <h4>@Loc["Settings_Subscription"]</h4>
                 <p><b>@Loc["Settings_Status"]</b> @Loc["Settings_Active"]</p>
                 <p><b>@Loc["Settings_Expires"]</b> @SignalRClient.CurrentUser.SubscriptionExpiry.Value.ToString("MMMM dd, yyyy")</p>
@@ -438,6 +438,21 @@
                 </ul>
                 <p class="delete-modal-warning-subtext">@Loc["Settings_DeleteUndo"]</p>
 
+                @if (HasActiveSubscription)
+                {
+                    <div class="delete-subscription-warning">
+                        <p>@Loc["Settings_DeleteSubscriptionWarning"]</p>
+                        @if (!string.IsNullOrEmpty(_manageSubscriptionUrl))
+                        {
+                            <a href="@_manageSubscriptionUrl" target="_blank" rel="noopener noreferrer">@Loc["Settings_DeleteManageSubscription"]</a>
+                        }
+                        else
+                        {
+                            <a href="#subscription-section" @onclick="CancelDelete">@Loc["Settings_DeleteManageSubscription"]</a>
+                        }
+                    </div>
+                }
+
                 <div class="delete-modal-actions">
                     <button class="btn-hide-instead" @onclick="HideInstead">@Loc["Settings_HideInstead"]</button>
                     <button class="btn-delete-continue" @onclick="ProceedToConfirmDelete">@Loc["Settings_ContinueDelete"]</button>
@@ -558,6 +573,9 @@ private string _emailChangeSuccess = string.Empty;
 private bool DeleteConfirmEmailMatches =>
     !string.IsNullOrEmpty(_deleteConfirmEmail)
     && string.Equals(_deleteConfirmEmail.Trim(), SignalRClient.CurrentUser?.Email, StringComparison.OrdinalIgnoreCase);
+
+private bool HasActiveSubscription =>
+    SignalRClient.CurrentUser?.SubscriptionExpiry is DateTime expiry && expiry > DateTime.UtcNow;
 
 private enum DeleteStep { Warning, Confirm }
 

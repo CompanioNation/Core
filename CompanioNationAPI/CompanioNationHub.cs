@@ -86,7 +86,7 @@ namespace CompanioNationAPI
         }
 
         /// <summary>
-        /// Sends a welcome email to a newly created or reactivated OAuth user
+        /// Sends a welcome email to a newly created OAuth user
         /// (Apple/Google/Facebook/X/Microsoft Sign In). The decision is driven by the
         /// <see cref="UserDetails.IsNewAccount"/> flag returned by the login stored
         /// procedures — never by inspecting timestamps. Awaited by the caller so a
@@ -96,7 +96,7 @@ namespace CompanioNationAPI
         {
             if (details == null || string.IsNullOrWhiteSpace(details.Email)) return;
 
-            // Only a brand-new or reactivated account gets a welcome email.
+            // Only a brand-new account gets a welcome email.
             if (!details.IsNewAccount) return;
 
             try
@@ -133,6 +133,9 @@ namespace CompanioNationAPI
             if (RequiresUpgrade(request))
                 return ResponseWrapper<UserDetails>.Fail(ErrorCodes.ClientUpgradeRequired, ClientUpgradeRequiredMessage);
 
+            if (await RequiresDatabaseUpdate(DatabaseUpdateState.AccountSafetyMinimumSchemaVersion))
+                return ResponseWrapper<UserDetails>.Fail(ErrorCodes.DatabaseUpdateInProgress, DatabaseUpdateInProgressMessage);
+
             var ip = GetClientIpAddress();
             if (IsLoginRateLimited(ip))
                 return ResponseWrapper<UserDetails>.Fail(ErrorCodes.RateLimited, "Too many login attempts. Please try again in a minute.");
@@ -161,6 +164,9 @@ namespace CompanioNationAPI
         {
             if (RequiresUpgrade(request))
                 return ResponseWrapper<UserDetails>.Fail(ErrorCodes.ClientUpgradeRequired, ClientUpgradeRequiredMessage);
+
+            if (await RequiresDatabaseUpdate(DatabaseUpdateState.AccountSafetyMinimumSchemaVersion))
+                return ResponseWrapper<UserDetails>.Fail(ErrorCodes.DatabaseUpdateInProgress, DatabaseUpdateInProgressMessage);
 
             var ip = GetClientIpAddress();
             if (IsLoginRateLimited(ip))
@@ -202,6 +208,9 @@ namespace CompanioNationAPI
             if (RequiresUpgrade(request))
                 return ResponseWrapper<UserDetails>.Fail(ErrorCodes.ClientUpgradeRequired, ClientUpgradeRequiredMessage);
 
+            if (await RequiresDatabaseUpdate(DatabaseUpdateState.AccountSafetyMinimumSchemaVersion))
+                return ResponseWrapper<UserDetails>.Fail(ErrorCodes.DatabaseUpdateInProgress, DatabaseUpdateInProgressMessage);
+
             var ip = GetClientIpAddress();
             if (IsLoginRateLimited(ip))
                 return ResponseWrapper<UserDetails>.Fail(ErrorCodes.RateLimited, "Too many login attempts. Please try again in a minute.");
@@ -237,6 +246,9 @@ namespace CompanioNationAPI
             if (RequiresUpgrade(request))
                 return ResponseWrapper<UserDetails>.Fail(ErrorCodes.ClientUpgradeRequired, ClientUpgradeRequiredMessage);
 
+            if (await RequiresDatabaseUpdate(DatabaseUpdateState.AccountSafetyMinimumSchemaVersion))
+                return ResponseWrapper<UserDetails>.Fail(ErrorCodes.DatabaseUpdateInProgress, DatabaseUpdateInProgressMessage);
+
             var ip = GetClientIpAddress();
             if (IsLoginRateLimited(ip))
                 return ResponseWrapper<UserDetails>.Fail(ErrorCodes.RateLimited, "Too many login attempts. Please try again in a minute.");
@@ -265,6 +277,9 @@ namespace CompanioNationAPI
             if (RequiresUpgrade(request))
                 return ResponseWrapper<UserDetails>.Fail(ErrorCodes.ClientUpgradeRequired, ClientUpgradeRequiredMessage);
 
+            if (await RequiresDatabaseUpdate(DatabaseUpdateState.AccountSafetyMinimumSchemaVersion))
+                return ResponseWrapper<UserDetails>.Fail(ErrorCodes.DatabaseUpdateInProgress, DatabaseUpdateInProgressMessage);
+
             var ip = GetClientIpAddress();
             if (IsLoginRateLimited(ip))
                 return ResponseWrapper<UserDetails>.Fail(ErrorCodes.RateLimited, "Too many login attempts. Please try again in a minute.");
@@ -292,6 +307,9 @@ namespace CompanioNationAPI
         {
             if (RequiresUpgrade(request))
                 return ResponseWrapper<UserDetails>.Fail(ErrorCodes.ClientUpgradeRequired, ClientUpgradeRequiredMessage);
+
+            if (await RequiresDatabaseUpdate(DatabaseUpdateState.AccountSafetyMinimumSchemaVersion))
+                return ResponseWrapper<UserDetails>.Fail(ErrorCodes.DatabaseUpdateInProgress, DatabaseUpdateInProgressMessage);
 
             var ip = GetClientIpAddress();
             if (IsLoginRateLimited(ip))
@@ -408,6 +426,10 @@ namespace CompanioNationAPI
             RequiresUpgrade(request) ||
             ClientVersion.IsOlderThan(request?.ClientVersion, minimumClientVersion);
 
+        // The schema release that introduced permanent deletion, account-scoped unsubscribe,
+        // no-token LINK confirmation, login user-id binding, webhook auditing and webhook
+        // no-account-creation. Every method that depends on any of these is gated on it.
+
         /// <summary>
         /// Per-method DATABASE floor — the exact mirror of
         /// <see cref="RequiresUpgrade(HubRequest, string?)"/>, comparing the deployed schema
@@ -442,26 +464,10 @@ namespace CompanioNationAPI
         private async Task<bool> RequiresDatabaseUpdate(string? minimumDatabaseVersion)
         {
             if (string.IsNullOrWhiteSpace(minimumDatabaseVersion) ||
-                !ClientVersion.IsOlderThan(DatabaseUpdateState.CurrentVersion, minimumDatabaseVersion))
+                !await _database.IsSchemaOlderThanAsync(minimumDatabaseVersion))
                 return false;
 
-            string? deployed = DatabaseUpdateState.CurrentVersion;
-            try
-            {
-                deployed = await _database.GetDbSchemaVersionAsync();
-                DatabaseUpdateState.SetCurrentVersion(deployed);
-            }
-            catch (Exception ex)
-            {
-                // Keep the cached value and keep the refusal soft: a read fault must never
-                // turn a gated method into a thrown hub method.
-                await ErrorLog.LogErrorException(ex, "Database version gate: could not re-read cn_db_version.");
-            }
-
-            if (!ClientVersion.IsOlderThan(deployed, minimumDatabaseVersion))
-                return false;
-
-            string deployedLabel = deployed ?? "(unknown)";
+            string deployedLabel = DatabaseUpdateState.CurrentVersion ?? "(unknown)";
             if (!DatabaseUpdateState.InProgress &&
                 DatabaseUpdateState.TryClaimGateAlert())
             {
@@ -1347,6 +1353,11 @@ namespace CompanioNationAPI
             if (CutoverState.Active)
                 return;
 
+            // Same reason for a schema update: the old proc may not have the current
+            // verification-code behavior, so do nothing until the DACPAC lands.
+            if (await RequiresDatabaseUpdate(DatabaseUpdateState.AccountSafetyMinimumSchemaVersion))
+                return;
+
             var ip = GetClientIpAddress();
             if (IsUnauthRateLimited(ip))
                 return; // Silently return — do not reveal rate limit or email existence
@@ -1383,6 +1394,9 @@ namespace CompanioNationAPI
         {
             if (RequiresUpgrade(request))
                 return ResponseWrapper<bool>.Fail(ErrorCodes.ClientUpgradeRequired, ClientUpgradeRequiredMessage);
+
+            if (await RequiresDatabaseUpdate(DatabaseUpdateState.AccountSafetyMinimumSchemaVersion))
+                return ResponseWrapper<bool>.Fail(ErrorCodes.DatabaseUpdateInProgress, DatabaseUpdateInProgressMessage);
 
             string loginToken = request.LoginToken ?? string.Empty;
 
@@ -1437,6 +1451,9 @@ namespace CompanioNationAPI
             if (RequiresUpgrade(request))
                 return ResponseWrapper<bool>.Fail(ErrorCodes.ClientUpgradeRequired, ClientUpgradeRequiredMessage);
 
+            if (await RequiresDatabaseUpdate(DatabaseUpdateState.AccountSafetyMinimumSchemaVersion))
+                return ResponseWrapper<bool>.Fail(ErrorCodes.DatabaseUpdateInProgress, DatabaseUpdateInProgressMessage);
+
             string loginToken = request.LoginToken ?? string.Empty;
             string newEmail = request.NewEmail ?? string.Empty;
 
@@ -1480,16 +1497,23 @@ namespace CompanioNationAPI
             if (RequiresUpgrade(request))
                 return ResponseWrapper<bool>.Fail(ErrorCodes.ClientUpgradeRequired, ClientUpgradeRequiredMessage);
 
+            if (await RequiresDatabaseUpdate(DatabaseUpdateState.AccountSafetyMinimumSchemaVersion))
+                return ResponseWrapper<bool>.Fail(ErrorCodes.DatabaseUpdateInProgress, DatabaseUpdateInProgressMessage);
+
             return await _database.ConfirmEmailChangeAsync(request.LoginToken, request.VerificationCode);
         }
 
         /// <summary>
-        /// Soft-deletes the caller's profile. Clears personal data and invalidates the session.
+        /// Permanently retires the caller's profile. Clears credentials/personal data and
+        /// invalidates the session; historical records stay on the original user_id.
         /// </summary>
         public async Task<ResponseWrapper<bool>> DeleteProfile(DeleteProfileRequest request)
         {
             if (RequiresUpgrade(request))
                 return ResponseWrapper<bool>.Fail(ErrorCodes.ClientUpgradeRequired, ClientUpgradeRequiredMessage);
+
+            if (await RequiresDatabaseUpdate(DatabaseUpdateState.AccountSafetyMinimumSchemaVersion))
+                return ResponseWrapper<bool>.Fail(ErrorCodes.DatabaseUpdateInProgress, DatabaseUpdateInProgressMessage);
 
             return await _database.DeleteProfileAsync(request.LoginToken);
         }
@@ -1784,6 +1808,9 @@ namespace CompanioNationAPI
             if (RequiresUpgrade(request))
                 return ResponseWrapper<bool>.Fail(ErrorCodes.ClientUpgradeRequired, ClientUpgradeRequiredMessage);
 
+            if (await RequiresDatabaseUpdate(DatabaseUpdateState.AccountSafetyMinimumSchemaVersion))
+                return ResponseWrapper<bool>.Fail(ErrorCodes.DatabaseUpdateInProgress, DatabaseUpdateInProgressMessage);
+
             var ip = GetClientIpAddress();
             if (IsSignupRateLimited(ip))
                 return ResponseWrapper<bool>.Fail(ErrorCodes.RateLimited, "Too many account creation attempts. Please try again later.");
@@ -1791,9 +1818,9 @@ namespace CompanioNationAPI
             try
             {
                 string email = (request.Email ?? string.Empty).Trim();
-                string validation_code = await _database.CreateNewUserAsync(email, request.Password, GetClientIpAddress());
-                if (string.IsNullOrWhiteSpace(validation_code)) return ResponseWrapper<bool>.Fail(50000, "Could not create new user");
-                await SendWelcomeEmailAsync(email, validation_code);
+                var created = await _database.CreateNewUserAsync(email, request.Password, GetClientIpAddress());
+                if (created is null || string.IsNullOrWhiteSpace(created.Value.ValidationCode)) return ResponseWrapper<bool>.Fail(50000, "Could not create new user");
+                await SendWelcomeEmailAsync(email, created.Value.ValidationCode);
 
                 // The account is created and usable regardless of the welcome email
                 // outcome; any send failure is already logged loudly above.
@@ -1815,13 +1842,16 @@ namespace CompanioNationAPI
             if (RequiresUpgrade(request))
                 return ResponseWrapper<bool>.Fail(ErrorCodes.ClientUpgradeRequired, ClientUpgradeRequiredMessage);
 
+            if (await RequiresDatabaseUpdate(DatabaseUpdateState.AccountSafetyMinimumSchemaVersion))
+                return ResponseWrapper<bool>.Fail(ErrorCodes.DatabaseUpdateInProgress, DatabaseUpdateInProgressMessage);
+
             try
             {
                 string secret = Environment.GetEnvironmentVariable(SecureUrlPayload.SecretEnvironmentVariable) ?? string.Empty;
-                if (!EmailUnsubscribe.TryOpenToken(request.Token, secret, out string? email))
+                if (!EmailUnsubscribe.TryOpenToken(request.Token, secret, out int userId, out string? email))
                     return ResponseWrapper<bool>.Fail(ErrorCodes.UnsubscribeLinkInvalid, "This unsubscribe link is invalid or has expired.");
 
-                bool ok = await _database.SetEmailEnabledAsync(email!, false);
+                bool ok = await _database.SetEmailEnabledAsync(userId, email!, false);
                 if (!ok)
                     return ResponseWrapper<bool>.Fail(ErrorCodes.UnknownError, "Could not update your email preferences. Please try again.");
 
@@ -2498,7 +2528,7 @@ namespace CompanioNationAPI
         }
 
         /// <summary>
-        /// Admin soft-deletes a target user's account. Admin authorization is enforced by the stored procedure.
+        /// Admin permanently retires a target user's account. Admin authorization is enforced by the stored procedure.
         /// </summary>
         public async Task<ResponseWrapper<bool>> AdminDeleteProfile(AdminDeleteProfileRequest request)
         {
@@ -2508,6 +2538,9 @@ namespace CompanioNationAPI
             var notVerified = await CheckVerifiedAsync(request.LoginToken);
             if (notVerified != null)
                 return ResponseWrapper<bool>.Fail(notVerified.ErrorCode, notVerified.Message);
+
+            if (await RequiresDatabaseUpdate(DatabaseUpdateState.AccountSafetyMinimumSchemaVersion))
+                return ResponseWrapper<bool>.Fail(ErrorCodes.DatabaseUpdateInProgress, DatabaseUpdateInProgressMessage);
 
             return await _database.AdminDeleteProfileAsync(request.LoginToken, request.UserId);
         }
@@ -3072,6 +3105,9 @@ namespace CompanioNationAPI
             if (RequiresUpgrade(request))
                 return ResponseWrapper<object>.Fail(ErrorCodes.ClientUpgradeRequired, ClientUpgradeRequiredMessage);
 
+            if (await RequiresDatabaseUpdate(DatabaseUpdateState.AccountSafetyMinimumSchemaVersion))
+                return ResponseWrapper<object>.Fail(ErrorCodes.DatabaseUpdateInProgress, DatabaseUpdateInProgressMessage);
+
             string loginToken = request.LoginToken ?? string.Empty;
             string email = request.Email ?? string.Empty;
 
@@ -3109,35 +3145,25 @@ namespace CompanioNationAPI
         }
 
         /// <summary>
-        /// Confirms an emailed LINK invitation (opened as an in-app deep link)
-        /// and logs the recipient in. No login token is required yet — the
-        /// verification code itself authorizes the confirmation.
+        /// Confirms an emailed LINK invitation using only the code. This never creates a
+        /// session or login token; the recipient logs in through the normal login flow.
         /// </summary>
-        public async Task<ResponseWrapper<UserDetails>> ConfirmEmailLink(ConfirmEmailLinkRequest request)
+        public async Task<ResponseWrapper<bool>> ConfirmEmailLink(ConfirmEmailLinkRequest request)
         {
             if (RequiresUpgrade(request))
-                return ResponseWrapper<UserDetails>.Fail(ErrorCodes.ClientUpgradeRequired, ClientUpgradeRequiredMessage);
+                return ResponseWrapper<bool>.Fail(ErrorCodes.ClientUpgradeRequired, ClientUpgradeRequiredMessage);
+
+            if (await RequiresDatabaseUpdate(DatabaseUpdateState.AccountSafetyMinimumSchemaVersion))
+                return ResponseWrapper<bool>.Fail(ErrorCodes.DatabaseUpdateInProgress, DatabaseUpdateInProgressMessage);
 
             try
             {
-                ResponseWrapper<(string LoginToken, string InitiatorName)> confirm =
-                    await _database.ConfirmLinkAsync(request.VerificationCode);
-                if (!confirm.IsSuccess)
-                    return ResponseWrapper<UserDetails>.Fail(confirm.ErrorCode, confirm.Message);
-
-                ResponseWrapper<UserDetails> user = await _database.GetUserAsync(confirm.Data.LoginToken);
-                if (!user.IsSuccess)
-                    return ResponseWrapper<UserDetails>.Fail(user.ErrorCode, user.Message);
-
-                // Attach this connection to the new user's group immediately so push
-                // routing works without waiting for a reconnect.
-                await SetSignalRGroupId(user.Data.UserId);
-                return user;
+                return await _database.ConfirmLinkAsync(request.VerificationCode);
             }
             catch (Exception ex)
             {
                 ErrorLog.LogErrorException(ex, "Error in ConfirmEmailLink.");
-                return ResponseWrapper<UserDetails>.Fail(ErrorCodes.UnknownError, "An unexpected error occurred while confirming the LINK.");
+                return ResponseWrapper<bool>.Fail(ErrorCodes.UnknownError, "An unexpected error occurred while confirming the LINK.");
             }
         }
 
@@ -3148,6 +3174,9 @@ namespace CompanioNationAPI
         {
             if (RequiresUpgrade(request))
                 return ResponseWrapper<string>.Fail(ErrorCodes.ClientUpgradeRequired, ClientUpgradeRequiredMessage);
+
+            if (await RequiresDatabaseUpdate(DatabaseUpdateState.AccountSafetyMinimumSchemaVersion))
+                return ResponseWrapper<string>.Fail(ErrorCodes.DatabaseUpdateInProgress, DatabaseUpdateInProgressMessage);
 
             try
             {

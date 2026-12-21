@@ -196,6 +196,12 @@
   <data name="Settings_DeleteUndo" xml:space="preserve">
 	<value>Cette action est irréversible.</value>
   </data>
+  <data name="Settings_DeleteSubscriptionWarning" xml:space="preserve">
+	<value>Vous avez un abonnement actif. Vous devez l'annuler séparément, sinon vous pourriez continuer à être facturé après la suppression de votre compte.</value>
+  </data>
+  <data name="Settings_DeleteManageSubscription" xml:space="preserve">
+	<value>Gérer ou annuler votre abonnement</value>
+  </data>
   <data name="Settings_HideInstead" xml:space="preserve">
 	<value>Masquer mon profil à la place</value>
   </data>

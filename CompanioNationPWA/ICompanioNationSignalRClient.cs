@@ -146,7 +146,7 @@ public interface ICompanioNationSignalRClient
     Task<string> GetLinkPayloadAsync();
     Task<(LinkedUser? Data, int ErrorCode)> RedeemQrLinkAsync(string code);
     Task<int> LinkEmailAsync(string email);
-    Task<ResponseWrapper<UserDetails>> ConfirmEmailLinkAsync(string verificationCode);
+    Task<ResponseWrapper<bool>> ConfirmEmailLinkAsync(string verificationCode);
     Task<ResponseWrapper<string>> RejectEmailLinkAsync(string verificationCode);
     Task<List<LinkedUser>?> GetLinkedUsersAsync();
     Task<int> UploadLinkPhotoAsync(int connectionId, byte[] imageData);

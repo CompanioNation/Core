@@ -53,6 +53,8 @@
   <data name="Auth_SigningIn" xml:space="preserve"><value>Signing you in with {0}…</value></data>
   <data name="Auth_Hint" xml:space="preserve"><value>This should only take a moment.</value></data>
   <data name="Auth_SomethingWrong" xml:space="preserve"><value>Something went wrong</value></data>
+  <data name="Auth_LinkConfirmed" xml:space="preserve"><value>LINK confirmed</value></data>
+  <data name="Auth_LinkConfirmedBody" xml:space="preserve"><value>The LINK has been confirmed. You can now log in or create an account.</value></data>
   <data name="Auth_AltHint" xml:space="preserve"><value>You can try again, or continue with a different login method.</value></data>
   <data name="Auth_UseEmailInstead" xml:space="preserve"><value>Use email or password instead</value></data>
   <data name="Auth_FacebookEmailMissing" xml:space="preserve"><value>Facebook did not provide an email address. Check your Facebook email and permissions, or use another login option.</value></data>

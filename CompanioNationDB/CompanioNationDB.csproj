@@ -8,6 +8,10 @@
 		 For additional properties, refer to https://rr-wfm.github.io/MSBuild.Sdk.SqlProj/docs/project-configuration.html -->
   </PropertyGroup>
 
+  <ItemGroup>
+	<PostDeploy Include="Post-Deployment\Script.PostDeployment.sql" />
+  </ItemGroup>
+
   <!--
     The schema version stamp is a VIEW (cn_db_version) whose definition embeds the
     build version literal. Because it is a schema object — not a post-deploy script —

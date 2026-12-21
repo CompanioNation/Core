@@ -256,8 +256,8 @@ public class FakeCompanioNationSignalRClient : ICompanioNationSignalRClient
     public Task<string> GetLinkPayloadAsync() => Task.FromResult(string.Empty);
     public Task<(LinkedUser? Data, int ErrorCode)> RedeemQrLinkAsync(string code) => Task.FromResult((default(LinkedUser?), 0));
     public Task<int> LinkEmailAsync(string email) => Task.FromResult(0);
-    public Task<ResponseWrapper<UserDetails>> ConfirmEmailLinkAsync(string verificationCode) =>
-        Task.FromResult(ResponseWrapper<UserDetails>.Success(CurrentUser ?? new UserDetails()));
+    public Task<ResponseWrapper<bool>> ConfirmEmailLinkAsync(string verificationCode) =>
+        Task.FromResult(ResponseWrapper<bool>.Success(true));
     public Task<ResponseWrapper<string>> RejectEmailLinkAsync(string verificationCode) =>
         Task.FromResult(ResponseWrapper<string>.Success(string.Empty));
     public Func<Task<List<LinkedUser>?>>? GetLinkedUsersAsyncHandler { get; set; }

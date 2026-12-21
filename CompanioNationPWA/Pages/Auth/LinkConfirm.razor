@@ -17,6 +17,12 @@
             </div>
             <p class="oauth-status">@Loc["Auth_Hint"]</p>
         }
+        else if (_confirmed)
+        {
+            <p class="oauth-success-heading">@Loc["Auth_LinkConfirmed"]</p>
+            <div class="oauth-success-message">@Loc["Auth_LinkConfirmedBody"]</div>
+            <a class="oauth-alt-button" href="/">CompanioNation™</a>
+        }
         else
         {
             <div class="oauth-error-icon">&#x26A0;</div>
@@ -32,6 +38,7 @@
     public string? Code { get; set; }
 
     private bool _busy = true;
+    private bool _confirmed = false;
     private string _error = "";
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -63,7 +70,9 @@
                 var result = await SignalRClient.ConfirmEmailLinkAsync(Code);
                 if (result.IsSuccess)
                 {
-                    Nav.NavigateTo("/Link", false);
+                    _confirmed = true;
+                    _busy = false;
+                    StateHasChanged();
                     return;
                 }
 

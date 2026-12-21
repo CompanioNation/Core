@@ -53,6 +53,8 @@
   <data name="Auth_SigningIn" xml:space="preserve"><value>Iniciando sesión con {0}…</value></data>
   <data name="Auth_Hint" xml:space="preserve"><value>Esto solo tomará un momento.</value></data>
   <data name="Auth_SomethingWrong" xml:space="preserve"><value>Algo salió mal</value></data>
+  <data name="Auth_LinkConfirmed" xml:space="preserve"><value>LINK confirmado</value></data>
+  <data name="Auth_LinkConfirmedBody" xml:space="preserve"><value>El LINK se ha confirmado. Ahora puedes iniciar sesión o crear una cuenta.</value></data>
   <data name="Auth_AltHint" xml:space="preserve"><value>Puedes intentarlo de nuevo o continuar con otro método de inicio de sesión.</value></data>
   <data name="Auth_UseEmailInstead" xml:space="preserve"><value>Usar correo o contraseña en su lugar</value></data>
   <data name="Auth_FacebookEmailMissing" xml:space="preserve"><value>Facebook no proporcionó una dirección de correo electrónico. Revisa tu correo y los permisos de Facebook, o usa otra opción de inicio de sesión.</value></data>

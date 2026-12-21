@@ -1,78 +1,84 @@
-﻿-- =============================================
+-- =============================================
 -- Single universal login path.
 -- Password verification happens in C# (PBKDF2) before this procedure is called
--- for password logins. OAuth logins create the account here when it doesn't
--- exist yet. Every successful login reactivates a previously deleted account
--- and issues a fresh session token.
+-- for password logins; the caller passes the verified @user_id so a deleted and
+-- recreated account with the same email can never receive the old account's
+-- session. OAuth logins create a brand-new account here when no active account
+-- exists. Deleted accounts are never reactivated.
 -- =============================================
 CREATE PROCEDURE [dbo].[cn_login]
-	@email varchar(1024),
-	@ip_address varchar(50),
-	@oauth_login bit = 0,
-	-- 1 when this call CREATED a brand-new account or REACTIVATED a previously
-	-- deleted one. Callers use this to send a welcome email without guessing from
-	-- timestamps. 0 for an ordinary login to an existing active account.
+	@email NVARCHAR(1024),
+	@ip_address VARCHAR(50),
+	@oauth_login BIT = 0,
+	@user_id INT = NULL,
+	-- 1 when this call CREATED a brand-new account. 0 for an ordinary login to
+	-- an existing active account.
 	@is_new_account BIT = 0 OUTPUT
 AS
 BEGIN
 	SET NOCOUNT ON;
+	SET @email = LTRIM(RTRIM(@email));
 
-	DECLARE @user_id int;
-	DECLARE @was_deleted bit = 0;
-
-	SELECT @user_id = user_id, @was_deleted = is_deleted
-	FROM cn_users WHERE email = @email;
-
-	-- OAuth sign-in creates the account on first use.
-	IF @oauth_login = 1 AND @user_id IS NULL
+	IF @user_id IS NOT NULL
 	BEGIN
-		DECLARE @created bit = 0;
-
-		EXEC cn_create_new_user
-			@email = @email,
-			@password = NULL,
-			@ip_address = @ip_address,
-			@oauth_login = 1,
-			@is_new_account = @created OUTPUT;
-
-		SET @user_id = (SELECT user_id FROM cn_users WHERE email = @email);
-		SET @is_new_account = @created;
+		-- Password login: the verified account id must still be the active row
+		-- with this email. If it was deleted (or replaced) in the meantime, fail.
+		IF NOT EXISTS (SELECT 1 FROM cn_users WHERE user_id = @user_id AND email = @email AND is_deleted = 0)
+		BEGIN
+			;THROW 100000, 'Invalid Credentials', 1;
+		END
 	END
-	ELSE IF @was_deleted = 1
+	ELSE
 	BEGIN
-		-- An existing soft-deleted row is being reactivated — treat it as new.
-		SET @is_new_account = 1;
+		SELECT @user_id = user_id
+		FROM cn_users
+		WHERE email = @email AND is_deleted = 0;
+
+		IF @user_id IS NULL
+		BEGIN
+			IF @oauth_login = 1
+			BEGIN
+				DECLARE @created BIT = 0;
+
+				EXEC cn_create_new_user
+					@email = @email,
+					@password = NULL,
+					@ip_address = @ip_address,
+					@oauth_login = 1,
+					@is_new_account = @created OUTPUT;
+
+				SET @user_id = (SELECT user_id FROM cn_users WHERE email = @email AND is_deleted = 0);
+				SET @is_new_account = @created;
+			END
+			ELSE
+			BEGIN
+				;THROW 100000, 'Invalid Credentials', 1;
+			END
+		END
 	END
 
-	-- Password logins reach this point only after C# has verified the password,
-	-- so a missing user here is always an invalid-credentials condition.
-	IF @user_id IS NULL
-	BEGIN;
-		THROW 100000, 'Invalid Credentials', 1;
-	END
-
-	DECLARE @guid uniqueidentifier = CAST(CRYPT_GEN_RANDOM(16) AS UNIQUEIDENTIFIER)
+	DECLARE @guid UNIQUEIDENTIFIER = CAST(CRYPT_GEN_RANDOM(16) AS UNIQUEIDENTIFIER);
 
 	-- A fresh login invalidates any prior session on another device, so clear
 	-- push_token; the newly logged-in device re-uploads its own token via
 	-- cn_update_push_token as soon as its client resubscribes. OAuth logins are
-	-- always email-verified. A successful login always reactivates a previously
-	-- deleted account.
+	-- always email-verified.
 	UPDATE cn_users
 	SET login_token   = @guid,
 		failed_logins = 0,
 		last_login    = GETUTCDATE(),
 		last_login_ip = @ip_address,
 		push_token    = '',
-		is_deleted    = 0,
-		verified      = CASE WHEN @oauth_login = 1 THEN 1 ELSE verified END,
-		date_created  = CASE WHEN @was_deleted = 1 THEN GETUTCDATE() ELSE date_created END,
-		emails_enabled = CASE WHEN @was_deleted = 1 THEN 1 ELSE emails_enabled END,
-		notify_local_events = CASE WHEN @was_deleted = 1 THEN 1 ELSE notify_local_events END
-	WHERE user_id = @user_id;
+		verified      = CASE WHEN @oauth_login = 1 THEN 1 ELSE verified END
+	WHERE user_id = @user_id
+	  AND is_deleted = 0;
+
+	IF @@ROWCOUNT = 0
+	BEGIN;
+		;THROW 100000, 'Invalid Credentials', 1;
+	END
 
 	-- Return the user details
 	EXEC cn_get_user @user_id
-
 END
 

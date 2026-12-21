@@ -1,6 +1,6 @@
 CREATE PROCEDURE [dbo].[cn_link_email]
     @login_token UNIQUEIDENTIFIER,
-    @email VARCHAR(1024)
+    @email NVARCHAR(1024)
 AS
 BEGIN
     SET NOCOUNT ON;
@@ -27,8 +27,11 @@ BEGIN
         --     THROW 500006, 'Email linking blocked due to complaints', 1;
         -- END;
 
-        -- Validate email format
-        IF CHARINDEX('@', @email) = 0
+        -- Validate email format. Real addresses may not use the reserved
+        -- tombstone suffix.
+        SET @email = LTRIM(RTRIM(@email));
+        IF @email IS NULL OR @email = N'' OR CHARINDEX(N'@', @email) = 0
+           OR LEN(@email) > 255 OR @email LIKE N'%.invalid'
         BEGIN;
             THROW 50001, 'Invalid email format', 1;
         END;
@@ -39,12 +42,12 @@ BEGIN
         -- Extract name from email prefix
         SET @name = SUBSTRING(@email, 1, CHARINDEX('@', @email) - 1);
 
-        -- Check if target user exists
-        SELECT @target_user_id = user_id FROM cn_users WHERE email = @email;
+        -- Check if an active target user exists
+        SELECT @target_user_id = user_id FROM cn_users WHERE email = @email AND is_deleted = 0;
 
         IF @target_user_id IS NULL
         BEGIN
-            -- Create new user
+            -- Create new user (a LINK invite for a non-member email).
             INSERT INTO cn_users (email, name, verification_code, searchable, gender)
             VALUES (@email, @name, CAST(CRYPT_GEN_RANDOM(16) AS UNIQUEIDENTIFIER), 1, 1);
 

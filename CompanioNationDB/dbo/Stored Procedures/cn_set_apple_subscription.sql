@@ -17,21 +17,10 @@ BEGIN
     IF @payment_system IS NULL OR @payment_system = ''
         THROW 50001, 'Payment system is required', 1;
     
-    -- Create user if they don't exist (OAuth Apple Sign In flow).
-    -- Named parameters are REQUIRED: cn_create_new_user's leading parameters are
-    -- @N/@T, so positional arguments would bind the email to @N and fail.
-    IF NOT EXISTS (SELECT 1 FROM cn_users WHERE email = @email)
-    BEGIN
-        EXEC cn_create_new_user
-            @email = @email,
-            @password = '',
-            @ip_address = '0.0.0.0',
-            @oauth_login = 1;
-    END
-    
+    -- Never create an account here. Accounts are created only by user-initiated signup/login.
     -- Capture the PREVIOUS expiry so the caller can tell a real change from a replay.
     DECLARE @previous_expiry DATETIME;
-    SELECT @previous_expiry = subscription_expiry FROM cn_users WHERE email = @email;
+    SELECT @previous_expiry = subscription_expiry FROM cn_users WHERE email = @email AND is_deleted = 0;
 
     -- Update subscription expiry, payment system, and Apple transaction ID
     UPDATE cn_users 
@@ -39,10 +28,17 @@ BEGIN
         subscription_expiry = @expiry_date,
         payment_system = @payment_system,
         apple_original_transaction_id = @apple_transaction_id
-    WHERE email = @email;
+    WHERE email = @email AND is_deleted = 0;
 
     IF @@ROWCOUNT = 0
         THROW 50002, 'User not found or update failed', 1;
 
+    -- Append-only audit so a 'I paid, where's my subscription?' dispute survives deletion.
+    EXEC cn_log_webhook_event
+        @provider = @payment_system,
+        @email = @email,
+        @transaction_id = @apple_transaction_id,
+        @expiry_date = @expiry_date,
+        @outcome = N'subscription_updated';
     SELECT @previous_expiry AS previous_expiry;
 END

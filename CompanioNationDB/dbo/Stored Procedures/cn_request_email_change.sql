@@ -1,12 +1,12 @@
 CREATE PROCEDURE [dbo].[cn_request_email_change]
 	@login_token UNIQUEIDENTIFIER,
-	@new_email NVARCHAR(255)
+	@new_email NVARCHAR(512)
 AS
 BEGIN
 	SET NOCOUNT ON;
 
 	DECLARE @user_id INT;
-	DECLARE @current_email NVARCHAR(255);
+	DECLARE @current_email NVARCHAR(512);
 	DECLARE @oauth_login BIT;
 
 	-- Validate the login token and load the caller's current email/login type.
@@ -30,12 +30,13 @@ BEGIN
 		THROW 50003, 'Email changes are managed by your sign-in provider.', 1;
 	END;
 
-	IF (NULLIF(LTRIM(RTRIM(@new_email)), '') IS NULL OR CHARINDEX('@', @new_email) = 0)
+	SET @new_email = LTRIM(RTRIM(@new_email));
+
+	IF (NULLIF(@new_email, N'') IS NULL OR CHARINDEX(N'@', @new_email) = 0
+		OR LEN(@new_email) > 255 OR @new_email LIKE N'%.invalid')
 	BEGIN;
 		THROW 50001, 'Invalid email format.', 1;
 	END;
-
-	SET @new_email = LTRIM(RTRIM(@new_email));
 
 	IF (@new_email = @current_email)
 	BEGIN;

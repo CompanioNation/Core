@@ -178,14 +178,15 @@ namespace CompanioNationAPI
         }
 
         /// <summary>
-        /// Persists the opt-in/opt-out flag for the user matching the address. Keyed by
-        /// email so the unsubscribe deep link needs no login token. No-op for unknown
-        /// addresses. Returns false only when the write genuinely fails, so the caller
-        /// does not tell the user they unsubscribed when the flag did not change.
+        /// Persists the opt-in/opt-out flag for the account matching both the id and the
+        /// address. Both are required so a stale token cannot affect a different account
+        /// that later reuses the email. No-op for unknown accounts. Returns false only when
+        /// the write genuinely fails, so the caller does not tell the user they unsubscribed
+        /// when the flag did not change.
         /// </summary>
-        public async Task<bool> SetEmailEnabledAsync(string email, bool enabled)
+        public async Task<bool> SetEmailEnabledAsync(int userId, string email, bool enabled)
         {
-            if (string.IsNullOrWhiteSpace(email)) return false;
+            if (userId <= 0 || string.IsNullOrWhiteSpace(email)) return false;
 
             try
             {
@@ -195,6 +196,7 @@ namespace CompanioNationAPI
                     using (var cmd = new SqlCommand("cn_set_email_enabled", conn))
                     {
                         cmd.CommandType = CommandType.StoredProcedure;
+                        cmd.Parameters.AddWithValue("@user_id", userId);
                         cmd.Parameters.AddWithValue("@email", email.Trim());
                         cmd.Parameters.AddWithValue("@emails_enabled", enabled);
                         await cmd.ExecuteNonQueryAsync();
@@ -224,6 +226,7 @@ namespace CompanioNationAPI
                     int userId;
                     int failedLogins;
                     bool isOAuthUser;
+                    bool isDeleted;
                     string? storedPassword;
                     string? storedHash;
                     int? hashVersion;
@@ -244,11 +247,16 @@ namespace CompanioNationAPI
                             userId = reader.GetInt32(reader.GetOrdinal("user_id"));
                             failedLogins = reader.GetInt32(reader.GetOrdinal("failed_logins"));
                             isOAuthUser = reader.GetBoolean(reader.GetOrdinal("oauth_login"));
+                            isDeleted = reader.GetBoolean(reader.GetOrdinal("is_deleted"));
                             storedPassword = reader.IsDBNull(reader.GetOrdinal("password")) ? null : reader.GetString(reader.GetOrdinal("password"));
                             storedHash = reader.IsDBNull(reader.GetOrdinal("password_hash")) ? null : reader.GetString(reader.GetOrdinal("password_hash"));
                             hashVersion = reader.IsDBNull(reader.GetOrdinal("password_hash_version")) ? null : reader.GetInt32(reader.GetOrdinal("password_hash_version"));
                         }
                     }
+
+                    // Deleted accounts are permanently retired; never authenticate them.
+                    if (isDeleted)
+                        return ResponseWrapper<UserDetails>.Fail(100000, "Invalid Credentials");
 
                     // OAuth-only accounts have no usable password.
                     if (isOAuthUser)
@@ -296,6 +304,7 @@ namespace CompanioNationAPI
                         loginCmd.Parameters.Add(new SqlParameter("@email", email));
                         loginCmd.Parameters.Add(new SqlParameter("@ip_address", ipAddress));
                         loginCmd.Parameters.Add(new SqlParameter("@oauth_login", false));
+                        loginCmd.Parameters.Add(new SqlParameter("@user_id", userId));
                         var isNewParam = new SqlParameter("@is_new_account", SqlDbType.Bit) { Direction = ParameterDirection.Output };
                         loginCmd.Parameters.Add(isNewParam);
 
@@ -2130,7 +2139,11 @@ namespace CompanioNationAPI
 
         public bool IsValidEmail(string email)
         {
-            if (string.IsNullOrWhiteSpace(email))
+            if (string.IsNullOrWhiteSpace(email) || email.Length > 255)
+                return false;
+
+            // Real account addresses may not use the reserved tombstone suffix.
+            if (email.EndsWith(".invalid", StringComparison.OrdinalIgnoreCase))
                 return false;
 
             try
@@ -2727,6 +2740,74 @@ namespace CompanioNationAPI
             return reader.IsDBNull(reader.GetOrdinal("schema_version"))
                 ? null
                 : reader.GetString(reader.GetOrdinal("schema_version"));
+        }
+
+        /// <summary>
+        /// True when the deployed schema is older than <paramref name="minimumVersion"/>.
+        /// Uses the cached stamp in the steady state and re-reads it only when the cached
+        /// value already looks too old. Never throws: a read fault leaves the gate closed
+        /// so schema-dependent work fails softly instead of touching the wrong schema.
+        /// </summary>
+        public async Task<bool> IsSchemaOlderThanAsync(string minimumVersion)
+        {
+            string? deployed = DatabaseUpdateState.CurrentVersion;
+            if (!ClientVersion.IsOlderThan(deployed, minimumVersion))
+                return false;
+
+            try
+            {
+                deployed = await GetDbSchemaVersionAsync();
+                DatabaseUpdateState.SetCurrentVersion(deployed);
+            }
+            catch (Exception ex)
+            {
+                await ErrorLog.LogErrorException(ex, "Database version gate: could not re-read cn_db_version.");
+            }
+
+            return ClientVersion.IsOlderThan(deployed, minimumVersion);
+        }
+
+        /// <summary>
+        /// Appends one row to the payment/webhook audit ledger. Returns false when the
+        /// audit table/proc is not deployed yet or the write fails; callers must not let
+        /// audit failure break payment processing.
+        /// </summary>
+        public async Task<bool> LogWebhookEventAsync(
+            string provider,
+            string? eventType,
+            string? providerEventId,
+            string? email,
+            string? transactionId,
+            DateTime? expiryDate,
+            int? userId,
+            string? outcome,
+            string? rawPayload)
+        {
+            if (await IsSchemaOlderThanAsync(DatabaseUpdateState.AccountSafetyMinimumSchemaVersion))
+                return false;
+
+            try
+            {
+                using var conn = new SqlConnection(_connectionString);
+                await conn.OpenAsync();
+                using var cmd = new SqlCommand("cn_log_webhook_event", conn) { CommandType = CommandType.StoredProcedure };
+                cmd.Parameters.AddWithValue("@provider", provider);
+                cmd.Parameters.AddWithValue("@event_type", (object?)eventType ?? DBNull.Value);
+                cmd.Parameters.AddWithValue("@provider_event_id", (object?)providerEventId ?? DBNull.Value);
+                cmd.Parameters.AddWithValue("@email", (object?)email ?? DBNull.Value);
+                cmd.Parameters.AddWithValue("@transaction_id", (object?)transactionId ?? DBNull.Value);
+                cmd.Parameters.AddWithValue("@expiry_date", (object?)expiryDate ?? DBNull.Value);
+                cmd.Parameters.AddWithValue("@user_id", (object?)userId ?? DBNull.Value);
+                cmd.Parameters.AddWithValue("@outcome", (object?)outcome ?? DBNull.Value);
+                cmd.Parameters.AddWithValue("@raw_payload", (object?)rawPayload ?? DBNull.Value);
+                await cmd.ExecuteNonQueryAsync();
+                return true;
+            }
+            catch (Exception ex)
+            {
+                ErrorLog.LogErrorException(ex, "Failed to append webhook audit event.");
+                return false;
+            }
         }
 
         /// <summary>
@@ -4423,8 +4504,8 @@ namespace CompanioNationAPI
             }
         }
 
-        // Returns validation code if successful
-        public async Task<string> CreateNewUserAsync(string email, string password, string ipAddress, bool oauthLogin = false)
+        // Returns (user_id, validation_code) when a brand-new account was created.
+        public async Task<(int UserId, string ValidationCode)?> CreateNewUserAsync(string email, string password, string ipAddress, bool oauthLogin = false)
         {
             email = email?.Trim() ?? string.Empty;
             if (string.IsNullOrWhiteSpace(email) || !IsValidEmail(email)) return null;
@@ -4449,8 +4530,15 @@ namespace CompanioNationAPI
                         cmd.Parameters.AddWithValue("@ip_address", ipAddress);
                         cmd.Parameters.AddWithValue("@oauth_login", oauthLogin);
 
-                        string validation_code = ((Guid)await cmd.ExecuteScalarAsync()).ToString();
-                        return validation_code;
+                        using (var reader = await cmd.ExecuteReaderAsync())
+                        {
+                            if (!await reader.ReadAsync())
+                                return null;
+
+                            int userId = reader.GetInt32(reader.GetOrdinal("user_id"));
+                            string validationCode = reader.GetGuid(reader.GetOrdinal("verification_code")).ToString();
+                            return (userId, validationCode);
+                        }
                     }
                 }
             }
@@ -4583,6 +4671,12 @@ namespace CompanioNationAPI
                 return ResponseWrapper<DateTime?>.Fail(50001, "Email is required.");
             }
 
+            if (await IsSchemaOlderThanAsync(DatabaseUpdateState.AccountSafetyMinimumSchemaVersion))
+            {
+                return ResponseWrapper<DateTime?>.Fail(ErrorCodes.DatabaseUpdateInProgress,
+                    "CompanioNation is applying a database update. This feature will be available in a few minutes.");
+            }
+
             try
             {
                 using (var conn = new SqlConnection(_connectionString))
@@ -4630,8 +4724,8 @@ namespace CompanioNationAPI
 
         /// <summary>
         /// Sets a user's subscription expiry, payment system label, and Apple original
-        /// transaction ID via the cn_set_apple_subscription stored procedure. Creates the
-        /// user if they do not already exist (Apple Sign In flow). Used by Apple In-App
+        /// transaction ID via the cn_set_apple_subscription stored procedure. The account
+        /// must already exist; subscription paths never create accounts. Used by Apple In-App
         /// Purchase activation and App Store Server Notification webhooks.
         /// </summary>
         public async Task<ResponseWrapper<DateTime?>> SetAppleSubscriptionAsync(string email, DateTime expiryDate, string appleTransactionId, string paymentSystem)
@@ -4733,9 +4827,9 @@ namespace CompanioNationAPI
 
         /// <summary>
         /// Sets a user's subscription expiry, payment system label, and Google Play purchase
-        /// token via the cn_set_google_subscription stored procedure. Creates the user if they
-        /// do not already exist. Used by Google Play Billing activation and Real-Time Developer
-        /// Notification handling.
+        /// token via the cn_set_google_subscription stored procedure. The account must already
+        /// exist; subscription paths never create accounts. Used by Google Play Billing activation
+        /// and Real-Time Developer Notification handling.
         /// </summary>
         public async Task<ResponseWrapper<DateTime?>> SetGoogleSubscriptionAsync(string email, DateTime expiryDate, string googlePurchaseToken, string paymentSystem)
         {
@@ -4836,9 +4930,9 @@ namespace CompanioNationAPI
 
         /// <summary>
         /// Sets a user's subscription expiry, payment system label, and Microsoft Store
-        /// transaction ID via the cn_set_microsoft_subscription stored procedure. Creates the
-        /// user if they do not already exist. Used by Microsoft Store purchase activation and
-        /// collection/clawback reconciliation.
+        /// transaction ID via the cn_set_microsoft_subscription stored procedure. The account
+        /// must already exist; subscription paths never create accounts. Used by Microsoft Store
+        /// purchase activation and collection/clawback reconciliation.
         /// </summary>
         public async Task<ResponseWrapper<DateTime?>> SetMicrosoftSubscriptionAsync(string email, DateTime expiryDate, string microsoftTransactionId, string paymentSystem)
         {
@@ -6271,8 +6365,9 @@ namespace CompanioNationAPI
         }
 
         /// <summary>
-        /// Soft-deletes the caller's profile: deletes their photos, scrubs personal fields,
-        /// and invalidates the login token. Message history is preserved.
+        /// Permanently retires the caller's profile: deletes photos, scrubs credentials and
+        /// personal fields, tombstones the email, and invalidates the login token. Historical
+        /// records stay attached to the original user_id and are displayed as Deleted User.
         /// </summary>
         public async Task<ResponseWrapper<bool>> DeleteProfileAsync(string loginToken)
         {
@@ -6293,7 +6388,10 @@ namespace CompanioNationAPI
         /// <summary>
         /// Shared delete path for self-delete and admin-targeted delete. The single
         /// cn_delete_profile procedure removes photos (returning their blobs for Azure
-        /// cleanup), reverses karma, scrubs personal data, and marks the account deleted.
+        /// cleanup), scrubs credentials/personal data, and permanently tombstones the
+        /// row without removing historical records. Photo karma is deliberately NOT
+        /// reversed: the deleted user's ranking is moot and a confirmed LINK photo
+        /// must not dock the surviving linked user's ranking.
         /// </summary>
         private async Task<ResponseWrapper<bool>> DeleteProfileCoreAsync(string loginToken, int? targetUserId)
         {
@@ -6799,13 +6897,13 @@ namespace CompanioNationAPI
         }
 
         /// <summary>
-        /// Confirms an email LINK via verification code.
-        /// Returns (LoginToken, InitiatorName) on success.
+        /// Confirms an email LINK via verification code. This never creates a session or
+        /// login token; the recipient must log in through the normal login flow.
         /// </summary>
-        public async Task<ResponseWrapper<(string LoginToken, string InitiatorName)>> ConfirmLinkAsync(string verificationCode)
+        public async Task<ResponseWrapper<bool>> ConfirmLinkAsync(string verificationCode)
         {
             if (string.IsNullOrWhiteSpace(verificationCode) || !Guid.TryParse(verificationCode, out _))
-                return ResponseWrapper<(string, string)>.Fail(ErrorCodes.LinkInvalid, "Invalid verification code.");
+                return ResponseWrapper<bool>.Fail(ErrorCodes.LinkInvalid, "Invalid verification code.");
 
             try
             {
@@ -6823,31 +6921,23 @@ namespace CompanioNationAPI
                             {
                                 string status = reader.GetString(reader.GetOrdinal("status"));
                                 if (status == "confirmed")
-                                {
-                                    string loginToken = reader.GetGuid(reader.GetOrdinal("login_token")).ToString();
-                                    string initiatorName = reader.IsDBNull(reader.GetOrdinal("initiator_name"))
-                                        ? "someone"
-                                        : reader.GetString(reader.GetOrdinal("initiator_name"));
-                                    return ResponseWrapper<(string, string)>.Success((loginToken, initiatorName));
-                                }
+                                    return ResponseWrapper<bool>.Success(true);
                                 if (status == "already_confirmed")
-                                {
-                                    return ResponseWrapper<(string, string)>.Fail(ErrorCodes.LinkAlreadyExists, "This link was already confirmed.");
-                                }
+                                    return ResponseWrapper<bool>.Fail(ErrorCodes.LinkAlreadyExists, "This link was already confirmed.");
                             }
                         }
                     }
                 }
-                return ResponseWrapper<(string, string)>.Fail(ErrorCodes.LinkInvalid, "Invalid verification code.");
+                return ResponseWrapper<bool>.Fail(ErrorCodes.LinkInvalid, "Invalid verification code.");
             }
             catch (SqlException ex) when (ex.Number >= 500000 && ex.Number <= 500008)
             {
-                return ResponseWrapper<(string, string)>.Fail(ex.Number, ex.Message);
+                return ResponseWrapper<bool>.Fail(ex.Number, ex.Message);
             }
             catch (Exception ex)
             {
                 ErrorLog.LogErrorException(ex, "Error confirming link.");
-                return ResponseWrapper<(string, string)>.Fail(ex.HResult, "Unexpected error confirming link.");
+                return ResponseWrapper<bool>.Fail(ex.HResult, "Unexpected error confirming link.");
             }
         }
 

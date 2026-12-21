@@ -759,21 +759,21 @@ namespace CompanioNation.Shared
         public bool IsDeleted { get; set; }
 
         /// <summary>
-        /// True when the login that produced these details CREATED the account or
-        /// REACTIVATED a previously deleted one. Set from the <c>is_new_account</c> output
-        /// of the login stored procedures; used to decide whether to send a welcome email.
+        /// True when the login created a brand-new account. Set from the
+        /// <c>is_new_account</c> output of the login stored procedures; used to
+        /// decide whether to send a welcome email.
         /// </summary>
         public bool IsNewAccount { get; set; }
 
         /// <summary>
         /// 1 = user may receive CompanioNation email; 0 = unsubscribed. Reset to true on
-        /// account creation and reactivation.
+        /// account creation.
         /// </summary>
         public bool EmailsEnabled { get; set; } = true;
 
         /// <summary>
         /// True when the user wants to be notified about local in-person CompanioNation
-        /// events. Defaults to YES for every new (and reactivated) account.
+        /// events. Defaults to YES for every new account.
         /// </summary>
         public bool NotifyLocalEvents { get; set; } = true;
 

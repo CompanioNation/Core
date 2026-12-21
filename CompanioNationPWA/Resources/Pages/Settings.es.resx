@@ -196,6 +196,12 @@
   <data name="Settings_DeleteUndo" xml:space="preserve">
 	<value>Esta acción no se puede deshacer.</value>
   </data>
+  <data name="Settings_DeleteSubscriptionWarning" xml:space="preserve">
+	<value>Tienes una suscripción activa. Debes cancelarla por separado o podrían seguir cobrándote después de eliminar tu cuenta.</value>
+  </data>
+  <data name="Settings_DeleteManageSubscription" xml:space="preserve">
+	<value>Administrar o cancelar tu suscripción</value>
+  </data>
   <data name="Settings_HideInstead" xml:space="preserve">
 	<value>Ocultar mi perfil en su lugar</value>
   </data>
