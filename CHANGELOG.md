@@ -44,6 +44,24 @@ Rules:
 
 ## Unreleased
 
+### Removed - empty placeholder stored-procedure files deleted
+
+`cn_ensure_deleted_user.sql`, `cn_ensure_user_id_seed.sql` and `cn_tombstone_user.sql` had been committed as 0-byte husks and were never referenced by any code or SQL. Tombstoning is implemented by `cn_delete_profile` and the identity reseed by `Post-Deployment/Script.PostDeployment.sql`, so the empty files contributed nothing to the DACPAC and were only confusion (an empty `.sql` still globs into the build). Deleted rather than left empty, per the zero-byte guard.
+
+- `Verify:` `dotnet build CompanioNationDB.csproj` succeeds; `git status --porcelain -uall` shows the three files as deleted and no new untracked husks; the zero-byte sweep reports nothing unexpected.
+- `Risk:` none — the names never appear in any deploy report or database; the DACPAC output is unchanged.
+- `Files:` `CompanioNationDB\dbo\Stored Procedures\cn_ensure_deleted_user.sql`, `cn_ensure_user_id_seed.sql`, `cn_tombstone_user.sql`.
+- `Commit:` pending
+
+### Fixed - photo upload classifies files by content, not extension
+
+`ImageFileKinds` now sniffs the file's magic bytes (JPEG, PNG, GIF, WebP, BMP, AVIF, HEIC/HEIF) before deciding how to process an upload. Previously a JPEG saved with a `.heic` extension was routed to the HEIC decoder, which rejected the JPEG bytes and surfaced "not a valid photo"; a HEIC saved as `.jpg` would take the native path and fail. Content now decides the decode path, with the browser-reported content type/extension used only as a fallback for unrecognized content (e.g. SVG). `ProcessImageFileAsync` also rejects zero-byte files before reading.
+
+- `Verify:` `ImageFileKindsTests` (29 tests, incl. `WhenJpegBytesHaveHeicExtensionThenClassifiedAsJpegNotHeic` and `WhenHeicBytesHaveJpegExtensionThenClassifiedAsHeic`); upload a JPEG renamed to `.heic` on `/Settings` or `/EnterBasicInfo` — the photo uploads and appears in the gallery.
+- `Risk:` `ProcessImageFileAsync` is shared by profile-photo and admin badge-icon uploads; the metadata overloads of `IsImage`/`IsHeic` remain the fallback for formats the sniffer does not recognize.
+- `Files:` `CompanioNation.Shared\ImageFileKinds.cs`, `CompanioNationPWA\CompanioNationSignalRClient.cs`, `CompanioNation.Shared.Tests\ImageFileKindsTests.cs`.
+- `Commit:` pending
+
 ### Fixed - admin image scans use stored procedures (no inline SQL)
 
 `AdminGetAllPhotosAsync` and `AdminFindOrphanedImagesAsync` ran inline `SELECT ... FROM cn_images` SQL, violating the "no inline SQL — all queries through stored procedures" rule. They now call two new admin-gated procs (`cn_admin_get_all_photos`, `cn_admin_get_all_image_guids`), and both methods are database-version-gated (`AdminPhotoScanMinimumSchemaVersion`) so they answer the soft `DatabaseUpdateInProgress` result during the promotion swap window instead of throwing.

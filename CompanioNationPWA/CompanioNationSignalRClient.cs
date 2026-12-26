@@ -2841,20 +2841,24 @@ return result.IsSuccess ? result.Data : 0;
         {
             const long maxFileSize = 10485760; // 10 MB
 
-            // Reject non-images from metadata alone, before any of the file is read, so an
-            // incompatible pick fails instantly instead of after reading the whole file.
-            if (!ImageFileKinds.IsImage(file.ContentType, file.Name))
-                return (-2, null);
-
             if (file.Size > maxFileSize)
                 return (-1, null);
+
+            if (file.Size <= 0)
+                return (-2, null);
 
             var imageData = new byte[file.Size];
             await file.OpenReadStream(maxFileSize).ReadExactlyAsync(imageData);
 
+            // Classify from the file's content, not its extension/content type: a JPEG saved
+            // with a .heic extension (or a HEIC saved as .jpg) must take the decode path its
+            // bytes require. Metadata is only a fallback for unrecognised content.
+            if (!ImageFileKinds.IsImage(imageData, file.ContentType, file.Name))
+                return (-2, null);
+
             // HEIC/HEIF is the iPhone / Apple Photos default; browsers other than Safari
             // cannot decode it, so those files go through the on-demand JS decoder.
-            bool isHeic = ImageFileKinds.IsHeic(file.ContentType, file.Name);
+            bool isHeic = ImageFileKinds.IsHeic(imageData, file.ContentType, file.Name);
 
             try
             {
