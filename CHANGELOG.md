@@ -44,6 +44,24 @@ Rules:
 
 ## Unreleased
 
+### Added - HEIC/HEIF photo uploads supported
+
+Photos in HEIC/HEIF (the iPhone / Apple Photos default, also produced by some Android cameras) now upload on every shell. The picker already accepted them, but browsers other than Safari cannot decode HEIC, so the upload failed with "Image load failed". `ImageFileKinds` (shared) classifies the picked file; HEIC files are decoded in the browser by a self-hosted `heic-to` (libheif) bundle at `wwwroot/js/vendor/heic-to.min.js`, imported on demand the first time a HEIC is picked and excluded from the service-worker precache so other users never download its ~3 MB. The decoder runs in a Web Worker spawned from a blob, so the host must allow `worker-src 'self' blob:` (see the Services entry); the CSP build of libheif is used so the worker needs no `unsafe-eval`. The decoded JPEG then runs through the existing crop/downscale pipeline. Only a corrupt/unsupported file (libheif's own decode rejection, returned as an empty result) is logged as an Info breadcrumb instead of LogError, and that breadcrumb includes libheif's actual decode message so the cause stays diagnosable; any infrastructure failure (decoder module failing to load, the browser blocking the worker, a missing function, a pipeline error) still throws and goes through LogError and the error email.
+
+- `Verify:` `ImageFileKindsTests`; upload a real iPhone HEIC on Android Chrome / Samsung Internet and desktop Chrome — the photo uploads with correct orientation; `pwa-cache-progress.test.js` still passes; confirm no error email is sent for a corrupt HEIC.
+- `Risk:` the HEIC path is shared by profile photo and badge-icon uploads (`ProcessImageFileAsync`); the vendor bundle is LGPL-3.0 (libheif) with its licence text shipped beside it; the first HEIC upload on a device downloads ~786 KB gzipped; requires the Services `worker-src 'self' blob:` CSP change — without it the decode worker is blocked in production.
+- `Files:` `CompanioNation.Shared\ImageFileKinds.cs`, `CompanioNationPWA\CompanioNationSignalRClient.cs`, `CompanioNationPWA\wwwroot\js\imageProcessing.js`, `CompanioNationPWA\wwwroot\js\vendor\heic-to.min.js`, `CompanioNationPWA\wwwroot\js\vendor\heic-to.LICENSE.txt`, `CompanioNationPWA\wwwroot\service-worker.published.js`, `CompanioNation.Shared.Tests\ImageFileKindsTests.cs`.
+- `Commit:` pending
+
+### Security - email events webhook token only accepted in the header
+
+`/api/email/events` no longer accepts the shared token as a `?token=` query parameter; it is read only from the `X-Email-Events-Token` header, which Event Grid sends as a static delivery attribute. Request URLs are recorded in App Insights telemetry, so the query form leaked the secret into logs. The Event Grid subscription was switched to the header before this change, so the deployed code (which accepts both) kept working through the transition.
+
+- `Verify:` `az eventgrid system-topic event-subscription show` for `cn-email-delivery-reports` lists the `X-Email-Events-Token` static mapping and an endpoint URL with no query string; App Insights shows the Event Grid validation handshake at `/api/email/events` returning 200; a request with `?token=` but no header returns 401 after deploy.
+- `Risk:` only the Event Grid subscription calls this endpoint; if its delivery attribute mapping is ever removed, delivery reports are rejected with 401 and Event Grid retries them.
+- `Files:` `CompanioNationAPI\CoreServiceExtensions.cs`
+- `Commit:` pending
+
 ### Database - webhook audit records every event and subscription writes never create accounts (DACPAC changed)
 
 `cn_webhook_events` now records event type, provider event id, email, transaction id, expiry, user id, outcome and raw payload. `cn_log_webhook_event` accepts those fields. `cn_set_subscription_expiry` no longer creates an account for an unknown email; it records the unmatched event and returns `rows_affected = 0` (row count captured before the audit call). Apple/Google/Microsoft subscription procedures also stop creating accounts and record an outcome. The billing webhook entry points append every verified inbound webhook, including unmatched ones, before processing.

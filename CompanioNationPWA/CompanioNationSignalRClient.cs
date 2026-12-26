@@ -108,7 +108,7 @@ namespace CompanioNationPWA
         // Raises OnCutoverChanged without letting a throwing subscriber (MainLayout)
         // turn a successful hub call into a failed wrapper. The overlay is best-effort
         // UI state; a handler bug must never corrupt the hub call's actual result.
-        private void RaiseCutoverChanged(bool active, string message)
+        private async void RaiseCutoverChanged(bool active, string message)
         {
             try
             {
@@ -116,13 +116,13 @@ namespace CompanioNationPWA
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"OnCutoverChanged handler threw: {ex.Message}");
+                await LogInfo($"OnCutoverChanged handler threw: {ex.Message}");
             }
         }
 
         // Same discipline as RaiseCutoverChanged: a throwing UI handler must never corrupt
         // the hub call's actual result.
-        private void RaiseDatabaseUpdate(string message)
+        private async void RaiseDatabaseUpdate(string message)
         {
             try
             {
@@ -130,7 +130,7 @@ namespace CompanioNationPWA
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"OnDatabaseUpdate handler threw: {ex.Message}");
+                await LogInfo($"OnDatabaseUpdate handler threw: {ex.Message}");
             }
         }
 
@@ -428,7 +428,7 @@ namespace CompanioNationPWA
                     // the StartAsync loop below gets a fresh Disconnected connection
                     // instead of throwing on a Reconnecting one.
                     try { await _hubConnection.StopAsync(); }
-                    catch (Exception ex) { Console.WriteLine($"StopAsync during reconnect cleanup: {ex.Message}"); }
+                    catch (Exception ex) { await LogInfo($"StopAsync during reconnect cleanup: {ex.Message}"); }
                 }
 
                 // Build the connection once and reuse it; automatic reconnect keeps it
@@ -449,7 +449,7 @@ namespace CompanioNationPWA
                 }
                 catch (Exception ex)
                 {
-                    Console.WriteLine($"Could not read persisted login token: {ex.Message}");
+                    await LogInfo($"Could not read persisted login token: {ex.Message}");
                 }
 
                 // Guarded: a throwing subscriber must not abandon the connect attempt (the
@@ -461,7 +461,7 @@ namespace CompanioNationPWA
                 }
                 catch (Exception handlerEx)
                 {
-                    Console.WriteLine($"OnHubConnecting handler threw: {handlerEx.Message}");
+                    await LogInfo($"OnHubConnecting handler threw: {handlerEx.Message}");
                 }
 
                 // (Re)start with bounded, backing-off retries. We deliberately cap the
@@ -491,14 +491,14 @@ namespace CompanioNationPWA
                     {
                         if (await RestoreCachedSessionAsync())
                         {
-                            Console.WriteLine($"SignalR connect failed ({ex.Message}); using cached session.");
+                            await LogInfo($"SignalR connect failed ({ex.Message}); using cached session.");
                             OnHubDisconnected?.Invoke();
                             break;
                         }
 
                         if (DateTime.UtcNow >= deadline || await IsOfflineAsync())
                         {
-                            Console.WriteLine($"SignalR initial connect gave up after {attempt} attempt(s): {ex.Message}");
+                            await LogInfo($"SignalR initial connect gave up after {attempt} attempt(s): {ex.Message}");
                             OnHubDisconnected?.Invoke();
                             break; // Release the lock; the next call (or reconnect) retries.
                         }
@@ -658,7 +658,7 @@ namespace CompanioNationPWA
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"Background reconnect failed: {ex.Message}");
+                await LogInfo($"Background reconnect failed: {ex.Message}");
             }
         }
 
@@ -724,7 +724,7 @@ namespace CompanioNationPWA
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"Handshake failed unexpectedly: {ex.Message}");
+                await LogError(ex, "Handshake failed unexpectedly.");
                 ok = false;
             }
             finally
@@ -813,9 +813,9 @@ namespace CompanioNationPWA
                     // hub errors are suppressed as "refresh available" instead of being
                     // logged as real errors. GetCurrentVersion has the smallest possible
                     // surface for skew, so use it as a fallback.
-                    Console.WriteLine($"Connect failed (will still check version): {connectEx.Message}");
+                    await LogInfo($"Connect failed (will still check version): {connectEx.Message}");
                     try { serverVersion = await InvokeHubRawAsync<string>("GetCurrentVersion", new GetCurrentVersionRequest { ClientVersion = Util.GetCurrentVersion() }); }
-                    catch (Exception versionEx) { Console.WriteLine($"GetCurrentVersion fallback failed: {versionEx.Message}"); }
+                    catch (Exception versionEx) { await LogInfo($"GetCurrentVersion fallback failed: {versionEx.Message}"); }
                 }
 
 
@@ -869,7 +869,7 @@ namespace CompanioNationPWA
                 }
                 catch (Exception handlerEx)
                 {
-                    Console.WriteLine($"OnHubConnected handler threw: {handlerEx.Message}");
+                    await LogInfo($"OnHubConnected handler threw: {handlerEx.Message}");
                 }
 
                 return true;
@@ -2843,7 +2843,7 @@ return result.IsSuccess ? result.Data : 0;
 
             // Reject non-images from metadata alone, before any of the file is read, so an
             // incompatible pick fails instantly instead of after reading the whole file.
-            if (!IsImageFile(file))
+            if (!ImageFileKinds.IsImage(file.ContentType, file.Name))
                 return (-2, null);
 
             if (file.Size > maxFileSize)
@@ -2852,19 +2852,49 @@ return result.IsSuccess ? result.Data : 0;
             var imageData = new byte[file.Size];
             await file.OpenReadStream(maxFileSize).ReadExactlyAsync(imageData);
 
+            // HEIC/HEIF is the iPhone / Apple Photos default; browsers other than Safari
+            // cannot decode it, so those files go through the on-demand JS decoder.
+            bool isHeic = ImageFileKinds.IsHeic(file.ContentType, file.Name);
+
             try
             {
                 string inputBase64 = Convert.ToBase64String(imageData);
+                string processedBase64;
 
-                string processedBase64 = await _jsRuntime.InvokeAsync<string>(
-                    "window.companioNationImage.processPhotoBase64",
-                    inputBase64,
-                    aspectRatio,
-                    maxPixels,
-                    jpegQuality);
+                if (isHeic)
+                {
+                    HeicPhotoResult result = await _jsRuntime.InvokeAsync<HeicPhotoResult>(
+                        "window.companioNationImage.processHeicPhotoBase64",
+                        inputBase64,
+                        aspectRatio,
+                        maxPixels,
+                        jpegQuality);
 
-                if (string.IsNullOrWhiteSpace(processedBase64))
-                    return (-2, null);
+                    string? decoded = result?.Data;
+                    if (string.IsNullOrWhiteSpace(decoded))
+                    {
+                        // The decoder returned no image: the HEIC is corrupt or uses an
+                        // encoding libheif cannot decode. A user-facing outcome (the user
+                        // sees the friendly "couldn't process" message), so a breadcrumb
+                        // only — never an error email. Real decoder failures throw instead.
+                        await LogInfo($"HEIC photo could not be decoded (corrupt or unsupported): {result?.DecodeError}. File: {file.Name}, Size: {file.Size}, ContentType: {file.ContentType}");
+                        return (-2, null);
+                    }
+
+                    processedBase64 = decoded;
+                }
+                else
+                {
+                    processedBase64 = await _jsRuntime.InvokeAsync<string>(
+                        "window.companioNationImage.processPhotoBase64",
+                        inputBase64,
+                        aspectRatio,
+                        maxPixels,
+                        jpegQuality);
+
+                    if (string.IsNullOrWhiteSpace(processedBase64))
+                        return (-2, null);
+                }
 
                 imageData = Convert.FromBase64String(processedBase64);
                 if (imageData.Length == 0)
@@ -2880,24 +2910,14 @@ return result.IsSuccess ? result.Data : 0;
         }
 
         /// <summary>
-        /// True when the picked file claims to be an image. Uses only the browser-provided
-        /// metadata (content type, file name), so it can be evaluated before the stream is
-        /// opened — no bytes of a wrong-type file are ever read.
+        /// Result of the HEIC decoder JS call. <see cref="Data"/> is the processed JPEG as
+        /// base64; <see cref="DecodeError"/> carries libheif's own reason when the file could
+        /// not be decoded (corrupt/unsupported), which is logged as a breadcrumb.
         /// </summary>
-        private static bool IsImageFile(IBrowserFile file)
+        private sealed class HeicPhotoResult
         {
-            if (!string.IsNullOrWhiteSpace(file.ContentType))
-                return file.ContentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase);
-
-            // Some pickers report an empty content type; fall back to the file extension.
-            string name = file.Name ?? string.Empty;
-            return name.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase)
-                || name.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase)
-                || name.EndsWith(".png", StringComparison.OrdinalIgnoreCase)
-                || name.EndsWith(".gif", StringComparison.OrdinalIgnoreCase)
-                || name.EndsWith(".webp", StringComparison.OrdinalIgnoreCase)
-                || name.EndsWith(".bmp", StringComparison.OrdinalIgnoreCase)
-                || name.EndsWith(".avif", StringComparison.OrdinalIgnoreCase);
+            public string? Data { get; set; }
+            public string? DecodeError { get; set; }
         }
 
         /// <summary>Adds a user to the current user's ignore list; false on failure.</summary>

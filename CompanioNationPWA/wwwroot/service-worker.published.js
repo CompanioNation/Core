@@ -6,7 +6,10 @@ self.importScripts('./service-worker-assets.js');
 const cacheNamePrefix = 'offline-cache-';
 const cacheName = `${cacheNamePrefix}${self.assetsManifest.version}`;
 const offlineAssetsInclude = [/\.dll$/, /\.pdb$/, /\.wasm/, /\.html$/, /\.js$/, /\.json$/, /\.css$/, /\.woff$/, /\.png$/, /\.svg$/, /\.jpe?g$/, /\.gif$/, /\.ico$/, /\.blat$/, /\.dat$/, /\.webmanifest$/];
-const offlineAssetsExclude = [/^service-worker\.js$/];
+// The HEIC decoder (js/vendor/heic-to.min.js) is ~3 MB and only needed when a HEIC photo
+// is picked, so it is not precached; the /js/ network-first handler fetches and caches it
+// on first use instead.
+const offlineAssetsExclude = [/^service-worker\.js$/, /js\/vendor\/heic-to\.min\.js$/];
 
 // Replace with your base path if you are hosting on a subfolder. Ensure there is a trailing '/'.
 const base = "/";

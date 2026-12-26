@@ -171,8 +171,9 @@ public static class CoreServiceExtensions
     /// </summary>
     /// <remarks>
     /// Anonymous by necessity (Event Grid cannot hold a session), so it is gated on a shared
-    /// secret supplied in the webhook URL (<c>?token=</c>) or the
-    /// <c>X-Email-Events-Token</c> header, compared in constant time.
+    /// secret supplied in the <c>X-Email-Events-Token</c> header (an Event Grid static delivery
+    /// attribute), compared in constant time. A URL query parameter is deliberately NOT
+    /// accepted: request URLs are recorded in telemetry, which would leak the secret.
     /// </remarks>
     public static IEndpointConventionBuilder MapEmailEvents(this WebApplication app)
     {
@@ -187,9 +188,7 @@ public static class CoreServiceExtensions
                 return Results.Problem("Email event handling is not configured.", statusCode: StatusCodes.Status503ServiceUnavailable);
             }
 
-            string supplied = context.Request.Query["token"].ToString();
-            if (supplied.Length == 0)
-                supplied = context.Request.Headers["X-Email-Events-Token"].ToString();
+            string supplied = context.Request.Headers["X-Email-Events-Token"].ToString();
 
             if (!TokenEquals(expected, supplied))
             {
