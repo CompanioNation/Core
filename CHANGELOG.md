@@ -44,6 +44,15 @@ Rules:
 
 ## Unreleased
 
+### Fixed - admin image scans use stored procedures (no inline SQL)
+
+`AdminGetAllPhotosAsync` and `AdminFindOrphanedImagesAsync` ran inline `SELECT ... FROM cn_images` SQL, violating the "no inline SQL — all queries through stored procedures" rule. They now call two new admin-gated procs (`cn_admin_get_all_photos`, `cn_admin_get_all_image_guids`), and both methods are database-version-gated (`AdminPhotoScanMinimumSchemaVersion`) so they answer the soft `DatabaseUpdateInProgress` result during the promotion swap window instead of throwing.
+
+- `Verify:` build `Core\CompanioNationDB\CompanioNationDB.csproj` and `Core\CompanioNationAPI\CompanioNationAPI.csproj`; `DatabaseVersionContractTests` (8 checks, incl. `AdminPhotoScanFloorIsAtLeastAsNewAsTheAccountSafetyFloor`); the admin photo scan and orphan-image scan return the same rows as before.
+- `Risk:` both methods are admin-only; the procs self-gate on `is_administrator = 1` in addition to the C# admin check. The DACPAC changes (two new procs) — see the Services Database entry.
+- `Files:` `CompanioNationAPI\Database.cs`, `CompanioNationAPI\DatabaseUpdateState.cs`, `CompanioNationDB\dbo\Stored Procedures\cn_admin_get_all_photos.sql`, `CompanioNationDB\dbo\Stored Procedures\cn_admin_get_all_image_guids.sql`, `CompanioNation.Shared.Tests\DatabaseVersionContractTests.cs`.
+- `Commit:` pending
+
 ### Added - HEIC/HEIF photo uploads supported
 
 Photos in HEIC/HEIF (the iPhone / Apple Photos default, also produced by some Android cameras) now upload on every shell. The picker already accepted them, but browsers other than Safari cannot decode HEIC, so the upload failed with "Image load failed". `ImageFileKinds` (shared) classifies the picked file; HEIC files are decoded in the browser by a self-hosted `heic-to` (libheif) bundle at `wwwroot/js/vendor/heic-to.min.js`, imported on demand the first time a HEIC is picked and excluded from the service-worker precache so other users never download its ~3 MB. The decoder runs in a Web Worker spawned from a blob, so the host must allow `worker-src 'self' blob:` (see the Services entry); the CSP build of libheif is used so the worker needs no `unsafe-eval`. The decoded JPEG then runs through the existing crop/downscale pipeline. Only a corrupt/unsupported file (libheif's own decode rejection, returned as an empty result) is logged as an Info breadcrumb instead of LogError, and that breadcrumb includes libheif's actual decode message so the cause stays diagnosable; any infrastructure failure (decoder module failing to load, the browser blocking the worker, a missing function, a pipeline error) still throws and goes through LogError and the error email.

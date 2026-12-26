@@ -6121,14 +6121,20 @@ namespace CompanioNationAPI
             if (!callerResult.Data.IsAdministrator)
                 return ResponseWrapper<List<UserImage>>.Fail(ErrorCodes.AdminUnauthorized, "Unauthorized. Admin access required.");
 
+            if (await IsSchemaOlderThanAsync(DatabaseUpdateState.AdminPhotoScanMinimumSchemaVersion))
+                return ResponseWrapper<List<UserImage>>.Fail(ErrorCodes.DatabaseUpdateInProgress,
+                    "CompanioNation is applying a database update. This feature will be available in a few minutes.");
+
             var photos = new List<UserImage>();
             try
             {
                 using (var conn = new SqlConnection(_connectionString))
                 {
                     await conn.OpenAsync();
-                    using (var cmd = new SqlCommand("SELECT image_id, image_guid, user_id FROM cn_images ORDER BY image_id", conn))
+                    using (var cmd = new SqlCommand("cn_admin_get_all_photos", conn))
                     {
+                        cmd.CommandType = CommandType.StoredProcedure;
+                        cmd.Parameters.AddWithValue("@login_token", loginToken);
                         using (var reader = await cmd.ExecuteReaderAsync())
                         {
                             while (await reader.ReadAsync())
@@ -6169,6 +6175,10 @@ namespace CompanioNationAPI
             if (!callerResult.Data.IsAdministrator)
                 return ResponseWrapper<List<OrphanedImage>>.Fail(ErrorCodes.AdminUnauthorized, "Unauthorized. Admin access required.");
 
+            if (await IsSchemaOlderThanAsync(DatabaseUpdateState.AdminPhotoScanMinimumSchemaVersion))
+                return ResponseWrapper<List<OrphanedImage>>.Fail(ErrorCodes.DatabaseUpdateInProgress,
+                    "CompanioNation is applying a database update. This feature will be available in a few minutes.");
+
             try
             {
                 // Load every image GUID currently referenced by the database.
@@ -6176,12 +6186,16 @@ namespace CompanioNationAPI
                 using (var conn = new SqlConnection(_connectionString))
                 {
                     await conn.OpenAsync();
-                    using (var cmd = new SqlCommand("SELECT image_guid FROM cn_images", conn))
-                    using (var reader = await cmd.ExecuteReaderAsync())
+                    using (var cmd = new SqlCommand("cn_admin_get_all_image_guids", conn))
                     {
-                        while (await reader.ReadAsync())
+                        cmd.CommandType = CommandType.StoredProcedure;
+                        cmd.Parameters.AddWithValue("@login_token", loginToken);
+                        using (var reader = await cmd.ExecuteReaderAsync())
                         {
-                            databaseGuids.Add(reader.GetGuid(0));
+                            while (await reader.ReadAsync())
+                            {
+                                databaseGuids.Add(reader.GetGuid(reader.GetOrdinal("image_guid")));
+                            }
                         }
                     }
                 }

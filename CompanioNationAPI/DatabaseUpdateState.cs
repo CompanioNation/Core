@@ -24,6 +24,13 @@ public static class DatabaseUpdateState
     /// </summary>
     public const string AccountSafetyMinimumSchemaVersion = "26.12.20.0";
 
+    /// <summary>
+    /// Schema release that introduced the admin image-scan stored procedures
+    /// (cn_admin_get_all_photos, cn_admin_get_all_image_guids), which replaced inline SQL
+    /// in the admin bulk-compliance and orphan-image scans.
+    /// </summary>
+    public const string AdminPhotoScanMinimumSchemaVersion = "26.12.25.0";
+
     private static volatile string? _currentVersion;
     private static volatile bool _inProgress;
 

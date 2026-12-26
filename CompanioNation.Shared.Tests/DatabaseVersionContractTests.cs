@@ -40,6 +40,17 @@ public class DatabaseVersionContractTests
         Assert.NotEqual(ErrorCodes.SubscriptionRequired, ErrorCodes.DatabaseUpdateInProgress);
     }
 
+    [Fact]
+    public void AdminPhotoScanFloorIsAtLeastAsNewAsTheAccountSafetyFloor()
+    {
+        // The admin image-scan procs ship after the account-safety release; pin that the
+        // floor declared for them is not older, so a gated method can never run against a
+        // schema that has neither feature.
+        Assert.False(ClientVersion.IsOlderThan(
+            CompanioNationAPI.DatabaseUpdateState.AdminPhotoScanMinimumSchemaVersion,
+            CompanioNationAPI.DatabaseUpdateState.AccountSafetyMinimumSchemaVersion));
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("")]
