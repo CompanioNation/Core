@@ -244,6 +244,145 @@ public static class CoreServiceExtensions
         });
     }
 
+    private const string SesEventsTopicArnEnvironmentVariable = "COMPANIONATION_SES_EVENTS_TOPIC_ARN";
+
+    /// <summary>
+    /// Maps the Amazon SES delivery-event webhook. SES publishes bounce/complaint/delivery
+    /// events to an SNS topic, which POSTs them here. Every SNS envelope (including the
+    /// subscription confirmation) is authenticated by its signature (verified against AWS's
+    /// signing certificate) and its TopicArn must match the configured topic, so a message
+    /// from any other topic is rejected. The SES event JSON inside the <c>Message</c> field
+    /// is then mapped to <see cref="EmailDeliveryState"/> exactly as the ACS endpoint does.
+    /// </summary>
+    public static IEndpointConventionBuilder MapSesEmailEvents(this WebApplication app)
+    {
+        return app.MapPost("/api/email/ses-events", async (HttpContext context, Database db, IHttpClientFactory httpClientFactory) =>
+        {
+            string expectedTopicArn = Environment.GetEnvironmentVariable(SesEventsTopicArnEnvironmentVariable) ?? string.Empty;
+            if (string.IsNullOrWhiteSpace(expectedTopicArn))
+            {
+                // A REAL misconfiguration: the endpoint is live but cannot tell which topic
+                // is trusted, so accepting anything would let any SNS topic spoof events.
+                await ErrorLog.LogErrorMessage("SES events endpoint called but COMPANIONATION_SES_EVENTS_TOPIC_ARN is not set; delivery reports cannot be accepted.");
+                return Results.Problem("SES event handling is not configured.", statusCode: StatusCodes.Status503ServiceUnavailable);
+            }
+
+            JsonDocument document;
+            try
+            {
+                document = await JsonDocument.ParseAsync(context.Request.Body);
+            }
+            catch (JsonException ex)
+            {
+                await ErrorLog.LogErrorException(ex, "SES events endpoint received malformed JSON");
+                return Results.BadRequest();
+            }
+
+            using (document)
+            {
+                JsonElement root = document.RootElement;
+                if (root.ValueKind != JsonValueKind.Object
+                    || !root.TryGetProperty("Type", out JsonElement typeElement)
+                    || typeElement.GetString() is not string type)
+                {
+                    return Results.BadRequest();
+                }
+
+                using var verifierClient = httpClientFactory.CreateClient();
+                if (!await SnsNotificationVerifier.VerifyAsync(root, verifierClient))
+                {
+                    await ErrorLog.LogErrorMessage("SES events endpoint rejected an SNS message with an invalid or unverifiable signature.");
+                    return Results.StatusCode(StatusCodes.Status401Unauthorized);
+                }
+
+                string topicArn = root.TryGetProperty("TopicArn", out JsonElement topicElement)
+                    ? topicElement.GetString() ?? string.Empty
+                    : string.Empty;
+                if (!string.Equals(topicArn, expectedTopicArn.Trim(), StringComparison.Ordinal))
+                {
+                    await ErrorLog.LogErrorMessage($"SES events endpoint rejected an SNS message from an unexpected topic '{topicArn}'.");
+                    return Results.StatusCode(StatusCodes.Status401Unauthorized);
+                }
+
+                if (type == "SubscriptionConfirmation")
+                {
+                    // SNS confirms the HTTPS subscription by asking the endpoint to visit its
+                    // SubscribeURL. The message is already signature-verified, and the URL is
+                    // still constrained to an AWS SNS host so a malformed message can never
+                    // turn this into a request to an arbitrary address.
+                    if (root.TryGetProperty("SubscribeURL", out JsonElement urlElement)
+                        && urlElement.GetString() is string subscribeUrl
+                        && Uri.TryCreate(subscribeUrl, UriKind.Absolute, out Uri? subscribeUri)
+                        && SnsNotificationVerifier.IsAwsSnsUrl(subscribeUri))
+                    {
+                        using var client = httpClientFactory.CreateClient();
+                        try
+                        {
+                            await client.GetAsync(subscribeUri);
+                        }
+                        catch (Exception ex)
+                        {
+                            await ErrorLog.LogErrorException(ex, "SES SNS SubscriptionConfirmation request failed.");
+                            return Results.StatusCode(StatusCodes.Status502BadGateway);
+                        }
+                    }
+
+                    return Results.Ok();
+                }
+
+                if (type == "UnsubscribeConfirmation")
+                {
+                    return Results.Ok();
+                }
+
+                if (type != "Notification")
+                {
+                    return Results.BadRequest();
+                }
+
+                if (!root.TryGetProperty("Message", out JsonElement messageElement)
+                    || messageElement.GetString() is not string messageJson)
+                {
+                    return Results.BadRequest();
+                }
+
+                List<EmailDeliveryEvent> deliveryEvents;
+                try
+                {
+                    deliveryEvents = SesDeliveryEventParser.Parse(messageJson);
+                }
+                catch (JsonException ex)
+                {
+                    await ErrorLog.LogErrorException(ex, "SES events endpoint received an SNS Notification with malformed SES event JSON.");
+                    return Results.BadRequest();
+                }
+
+                bool writeFailed = false;
+
+                foreach (EmailDeliveryEvent deliveryEvent in deliveryEvents)
+                {
+                    // Same batch semantics as the ACS endpoint: one bad write must not abort
+                    // the batch (SNS would replay the whole message), but it is turned into a
+                    // retryable 503 so a failure is never silently acknowledged as 200.
+                    if (!await db.RecordEmailDeliveryStatusAsync(
+                        deliveryEvent.Recipient,
+                        deliveryEvent.State,
+                        deliveryEvent.State == EmailDeliveryState.Delivered ? null : deliveryEvent.Error))
+                    {
+                        writeFailed = true;
+                    }
+                }
+
+                if (writeFailed)
+                {
+                    return Results.Problem("Recording email delivery status failed; the event will be retried.", statusCode: StatusCodes.Status503ServiceUnavailable);
+                }
+            }
+
+            return Results.Ok();
+        });
+    }
+
     private static bool TokenEquals(string expected, string supplied)
         => CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(expected), Encoding.UTF8.GetBytes(supplied));
 

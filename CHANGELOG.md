@@ -44,6 +44,33 @@ Rules:
 
 ## Unreleased
 
+### Added - Amazon SES delivery event parser and SNS webhook
+
+Added `SesDeliveryEventParser` (maps SES `Bounce`/`Delivery` events to `EmailDeliveryState`) and `SnsNotificationVerifier` (verifies SNS signatures — SignatureVersion 1 SHA1 and 2 SHA256 — against AWS's signing certificate). New `POST /api/email/ses-events` endpoint (`MapSesEmailEvents`) verifies the SNS signature for every message type, requires `TopicArn` to match `COMPANIONATION_SES_EVENTS_TOPIC_ARN` (cross-topic spoofing guard), confirms SNS subscriptions after validating the AWS `SubscribeURL` host, rejects unverifiable messages, and records delivery outcomes the same way the ACS Event Grid endpoint does. The SES transport in Services routes sends through a configuration set so these events are published.
+
+- `Verify:` `SesDeliveryEventParserTests` (9 tests) and `SnsNotificationVerifierTests` (18 tests); after deployment, a bounce from a SES send appears in `email_delivery_state`.
+- `Risk:` the ACS Event Grid endpoint is untouched; the new endpoint only handles SNS notifications.
+- `Files:` `CompanioNationAPI\SesDeliveryEvents.cs`, `CompanioNationAPI\SnsNotification.cs`, `CompanioNationAPI\CoreServiceExtensions.cs`, `CompanioNation.Shared.Tests\SesDeliveryEventParserTests.cs`, `CompanioNation.Shared.Tests\SnsNotificationVerifierTests.cs`.
+- `Commit:` pending
+
+### Changed - document SES email provider settings
+
+Updated `Core\CompanioNationAPI\myapp.env.sample` with `COMPANIONATION_EMAIL_PROVIDER`, AWS SES credential/region settings, and the optional SES From-address override. The SES transport and setup script live in the Services repo; see its changelog entry.
+
+- `Verify:` sample file documents the new settings; no runtime behavior changes in Core.
+- `Risk:` none.
+- `Files:` `CompanioNationAPI\myapp.env.sample`.
+- `Commit:` pending
+
+### Changed - standard user-facing email footers
+
+Mandatory and optional emails now share site, privacy, contact and published mailing-address details in HTML and text. Mandatory notices explain their service purpose; optional messages retain unsubscribe links and headers and are not sent without a token. Account action links broken by `e589c29d` are clickable again. Welcome emails keep their referral/word-of-mouth section. Subscription emails use the same policy; see the Services entry.
+
+- `Verify:` `EmailFacadeKindTests` and `LinkEmailTemplateTests`.
+- `Risk:` account and LINK email rendering and optional email delivery.
+- `Files:` `CompanioNationAPI\Stubs\Email.cs`, account and LINK HTML email templates, welcome templates, `CompanioNation.Shared.Tests\LinkEmailTemplateTests.cs`.
+- `Commit:` pending
+
 ### Removed - empty placeholder stored-procedure files deleted
 
 `cn_ensure_deleted_user.sql`, `cn_ensure_user_id_seed.sql` and `cn_tombstone_user.sql` had been committed as 0-byte husks and were never referenced by any code or SQL. Tombstoning is implemented by `cn_delete_profile` and the identity reseed by `Post-Deployment/Script.PostDeployment.sql`, so the empty files contributed nothing to the DACPAC and were only confusion (an empty `.sql` still globs into the build). Deleted rather than left empty, per the zero-byte guard.

@@ -16,7 +16,7 @@ public static class Email
     /// <summary>
     /// Shared secret used to mint/verify unsubscribe tokens (see
     /// <see cref="SecureUrlPayload.SecretEnvironmentVariable"/>). Assigned at startup by the
-    /// host; when empty, the unsubscribe header/footer are omitted but mail still sends.
+    /// host; optional mail is not sent when a token cannot be created.
     /// </summary>
     public static string LinkSecret { get; set; } = string.Empty;
 
@@ -67,17 +67,27 @@ public static class Email
     /// <summary>
     /// Sends a MANDATORY USER-FACING email (signup verification, welcome, password reset,
     /// email change, and anything the user explicitly requested). This path ALWAYS sends,
-    /// NEVER consults the opt-out flag, and carries NO unsubscribe header/footer: mandatory
+    /// NEVER consults the opt-out flag, and carries NO unsubscribe header or link: mandatory
     /// account mail cannot be unsubscribed from. Only optional user-facing mail carries
     /// unsubscribe machinery.
     /// </summary>
     public static Task<bool> SendMandatoryEmailAsync(string to, string subject, string textBody, string htmlBody)
-        => Implementation.SendEmailAsync(to, subject, textBody, htmlBody, kind: EmailMessageKind.UserFacing);
+        => SendMandatoryEmailAsync(Implementation, to, subject, textBody, htmlBody);
 
-    private static Task<bool> SendUserFacingAsync(string to, string subject, string textBody, string htmlBody, int userId)
+    /// <summary>Sends mandatory user-facing mail through the specified queue sender.</summary>
+    public static Task<bool> SendMandatoryEmailAsync(IEmailSender sender, string to, string subject, string textBody, string htmlBody)
+        => sender.SendEmailAsync(to, subject, AppendTextFooter(textBody, null), AppendHtmlFooter(htmlBody, null), kind: EmailMessageKind.UserFacing);
+
+    private static async Task<bool> SendUserFacingAsync(string to, string subject, string textBody, string htmlBody, int userId)
     {
         string? token = EmailUnsubscribe.CreateToken(userId, to, LinkSecret);
-        return Implementation.SendEmailAsync(
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            await ErrorLog.LogErrorMessage("Optional email could not be sent because an unsubscribe token could not be created.");
+            return false;
+        }
+
+        return await Implementation.SendEmailAsync(
             to,
             subject,
             AppendTextFooter(textBody, token),
@@ -95,26 +105,31 @@ public static class Email
         return Implementation.SendTextEmailAsync(to, subject, textBody, EmailMessageKind.System);
     }
 
+    private const string MailingAddress = "CompanioNation HQ, 405-1188 Pendrell Street, Vancouver, BC V6E 4P8, Canada";
+    private const string MandatoryNotice = "This is a service email about an account or a request involving you. It is sent regardless of optional email preferences.";
+
     private static string AppendTextFooter(string textBody, string? token)
     {
-        if (string.IsNullOrWhiteSpace(token)) return textBody;
-
-        string url = EmailUnsubscribe.FooterUrl(Util.SiteBaseUrl, token);
-        string footer = $"\r\n\r\n---\r\nUnsubscribe: {url}\r\n";
-        return (textBody ?? string.Empty) + footer;
+        string site = Util.SiteBaseUrl.TrimEnd('/');
+        string notice = token is null ? MandatoryNotice : $"Unsubscribe from optional emails: {EmailUnsubscribe.FooterUrl(site, token)}";
+        return textBody + $"\r\n\r\n---\r\n{notice}\r\n\r\nCompanioNation | {site}\r\nPrivacy policy: {site}/PrivacyPolicy\r\nContact: {site}/Contact\r\n{MailingAddress}\r\n";
     }
 
     private static string AppendHtmlFooter(string htmlBody, string? token)
     {
-        if (string.IsNullOrWhiteSpace(token)) return htmlBody;
-
-        string url = EmailUnsubscribe.FooterUrl(Util.SiteBaseUrl, token);
+        string site = Util.SiteBaseUrl.TrimEnd('/');
+        string encodedSite = System.Net.WebUtility.HtmlEncode(site);
+        string notice = token is null
+            ? MandatoryNotice
+            : $"<a href=\"{System.Net.WebUtility.HtmlEncode(EmailUnsubscribe.FooterUrl(site, token))}\">Unsubscribe</a> from optional emails.";
         string footer =
-            "<hr style=\"border:0;border-top:1px solid #dddddd;margin:20px 0;\" />" +
-            "<p style=\"font-size:12px;color:#999999;text-align:center;\">" +
-            $"<a href=\"{url}\" style=\"color:#999999;\">Unsubscribe</a> from CompanioNation&#8482; email." +
-            "</p>";
-        return (htmlBody ?? string.Empty) + footer;
+            "<div style=\"max-width:600px;margin:20px auto;color:#444444;font:14px/1.5 Arial,sans-serif;text-align:center;\">" +
+            $"<p>{notice}</p>" +
+            $"<p><a href=\"{encodedSite}/\">CompanioNation</a> | <a href=\"{encodedSite}/PrivacyPolicy\">Privacy policy</a> | <a href=\"{encodedSite}/Contact\">Contact</a></p>" +
+            $"<p>{MailingAddress}</p></div>";
+        string body = htmlBody ?? string.Empty;
+        int bodyEnd = body.LastIndexOf("</body>", StringComparison.OrdinalIgnoreCase);
+        return bodyEnd < 0 ? body + footer : body.Insert(bodyEnd, footer);
     }
 
     private static IReadOnlyDictionary<string, string>? BuildUnsubscribeHeaders(string? token)
