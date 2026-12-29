@@ -1260,6 +1260,9 @@ namespace CompanioNation.Shared
     {
         public int TotalCount { get; init; }
         public List<BrowseProfileSummary> Profiles { get; init; } = [];
+        // Name of the requested city when the nearby-fallback proc resolves it (the normal
+        // city query leaves this null; its city name comes from the profile rows).
+        public string? OriginCityName { get; init; }
     }
 
     public sealed record SitemapUrls

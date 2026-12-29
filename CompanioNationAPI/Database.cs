@@ -6591,8 +6591,6 @@ namespace CompanioNationAPI
         /// </summary>
         public async Task<ResponseWrapper<BrowseProfilesResult>> BrowseProfilesAsync(int geonameid, int offset, int pageSize)
         {
-            var result = new BrowseProfilesResult();
-            var profiles = new List<BrowseProfileSummary>();
             try
             {
                 using (var conn = new SqlConnection(_connectionString))
@@ -6604,47 +6602,97 @@ namespace CompanioNationAPI
                         cmd.Parameters.Add(new SqlParameter("@geonameid", geonameid));
                         cmd.Parameters.Add(new SqlParameter("@offset", offset));
                         cmd.Parameters.Add(new SqlParameter("@page_size", pageSize));
-
-                        using (var reader = await cmd.ExecuteReaderAsync())
-                        {
-                            // First result set: total count
-                            if (await reader.ReadAsync())
-                            {
-                                result = result with { TotalCount = reader.GetInt32(reader.GetOrdinal("total_count")) };
-                            }
-
-                            // Second result set: profiles
-                            if (await reader.NextResultAsync())
-                            {
-                                while (await reader.ReadAsync())
-                                {
-                                    profiles.Add(new BrowseProfileSummary
-                                    {
-                                        UserId = reader.GetInt32(reader.GetOrdinal("user_id")),
-                                        Name = reader.GetString(reader.GetOrdinal("name")),
-                                        Gender = reader.IsDBNull(reader.GetOrdinal("gender")) ? 0 : reader.GetInt32(reader.GetOrdinal("gender")),
-                                        Description = reader.GetString(reader.GetOrdinal("description")),
-                                        Ranking = reader.GetInt32(reader.GetOrdinal("ranking")),
-                                        SeoClicks = reader.GetInt32(reader.GetOrdinal("seo_clicks")),
-                                        Birthday = reader.IsDBNull(reader.GetOrdinal("bday")) ? null : reader.GetDateTime(reader.GetOrdinal("bday")),
-                                        Thumbnail = reader.IsDBNull(reader.GetOrdinal("thumbnail")) ? Guid.Empty : reader.GetGuid(reader.GetOrdinal("thumbnail")),
-                                        CityDisplayName = (reader.IsDBNull(reader.GetOrdinal("city_name")) ? string.Empty : reader.GetString(reader.GetOrdinal("city_name"))) + ", " +
-                                                         (reader.IsDBNull(reader.GetOrdinal("admin1_name")) ? string.Empty : reader.GetString(reader.GetOrdinal("admin1_name"))) + ", " +
-                                                         (reader.IsDBNull(reader.GetOrdinal("country_name")) ? string.Empty : reader.GetString(reader.GetOrdinal("country_name")))
-                                    });
-                                }
-                            }
-                        }
+                        return ResponseWrapper<BrowseProfilesResult>.Success(await ReadBrowseProfilesAsync(cmd));
                     }
                 }
-                result = result with { Profiles = profiles };
             }
             catch (Exception ex)
             {
                 ErrorLog.LogErrorException(ex, $"Error fetching browse profiles for geonameid={geonameid}");
                 return ResponseWrapper<BrowseProfilesResult>.Fail(ErrorCodes.DatabaseError, "Error fetching profiles.");
             }
-            return ResponseWrapper<BrowseProfilesResult>.Success(result);
+        }
+
+        /// <summary>
+        /// Returns paginated profiles from the cities nearest to <paramref name="geonameid"/>,
+        /// ordered by distance. Used as the SEO browse fallback when the requested city has no
+        /// companions of its own. The stored procedure is newer than the rest of the browse
+        /// queries, so an older deployed schema yields an empty result instead of an error.
+        /// </summary>
+        public async Task<ResponseWrapper<BrowseProfilesResult>> BrowseNearbyProfilesAsync(int geonameid, int offset, int pageSize)
+        {
+            if (await IsSchemaOlderThanAsync(DatabaseUpdateState.BrowseNearbyMinimumSchemaVersion))
+                return ResponseWrapper<BrowseProfilesResult>.Success(new BrowseProfilesResult());
+
+            try
+            {
+                using (var conn = new SqlConnection(_connectionString))
+                {
+                    await conn.OpenAsync();
+                    using (var cmd = new SqlCommand("cn_browse_nearby_profiles", conn))
+                    {
+                        cmd.CommandType = CommandType.StoredProcedure;
+                        cmd.Parameters.Add(new SqlParameter("@geonameid", geonameid));
+                        cmd.Parameters.Add(new SqlParameter("@offset", offset));
+                        cmd.Parameters.Add(new SqlParameter("@page_size", pageSize));
+                        return ResponseWrapper<BrowseProfilesResult>.Success(await ReadBrowseProfilesAsync(cmd));
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                ErrorLog.LogErrorException(ex, $"Error fetching nearby browse profiles for geonameid={geonameid}");
+                return ResponseWrapper<BrowseProfilesResult>.Fail(ErrorCodes.DatabaseError, "Error fetching nearby profiles.");
+            }
+        }
+
+        // Shared result-set reader for cn_browse_profiles / cn_browse_nearby_profiles:
+        // the first result set is total_count and the second is the profile rows.
+        private static async Task<BrowseProfilesResult> ReadBrowseProfilesAsync(SqlCommand cmd)
+        {
+            var result = new BrowseProfilesResult();
+            var profiles = new List<BrowseProfileSummary>();
+            using (var reader = await cmd.ExecuteReaderAsync())
+            {
+                // cn_browse_nearby_profiles also returns origin_city_name; cn_browse_profiles
+                // does not, so treat the column as optional.
+                int originCityNameOrdinal = -1;
+                try { originCityNameOrdinal = reader.GetOrdinal("origin_city_name"); }
+                catch (IndexOutOfRangeException) { }
+
+                if (await reader.ReadAsync())
+                {
+                    result = result with
+                    {
+                        TotalCount = reader.GetInt32(reader.GetOrdinal("total_count")),
+                        OriginCityName = originCityNameOrdinal >= 0 && !reader.IsDBNull(originCityNameOrdinal)
+                            ? reader.GetString(originCityNameOrdinal)
+                            : null
+                    };
+                }
+
+                if (await reader.NextResultAsync())
+                {
+                    while (await reader.ReadAsync())
+                    {
+                        profiles.Add(new BrowseProfileSummary
+                        {
+                            UserId = reader.GetInt32(reader.GetOrdinal("user_id")),
+                            Name = reader.GetString(reader.GetOrdinal("name")),
+                            Gender = reader.IsDBNull(reader.GetOrdinal("gender")) ? 0 : reader.GetInt32(reader.GetOrdinal("gender")),
+                            Description = reader.GetString(reader.GetOrdinal("description")),
+                            Ranking = reader.GetInt32(reader.GetOrdinal("ranking")),
+                            SeoClicks = reader.GetInt32(reader.GetOrdinal("seo_clicks")),
+                            Birthday = reader.IsDBNull(reader.GetOrdinal("bday")) ? null : reader.GetDateTime(reader.GetOrdinal("bday")),
+                            Thumbnail = reader.IsDBNull(reader.GetOrdinal("thumbnail")) ? Guid.Empty : reader.GetGuid(reader.GetOrdinal("thumbnail")),
+                            CityDisplayName = (reader.IsDBNull(reader.GetOrdinal("city_name")) ? string.Empty : reader.GetString(reader.GetOrdinal("city_name"))) + ", " +
+                                             (reader.IsDBNull(reader.GetOrdinal("admin1_name")) ? string.Empty : reader.GetString(reader.GetOrdinal("admin1_name"))) + ", " +
+                                             (reader.IsDBNull(reader.GetOrdinal("country_name")) ? string.Empty : reader.GetString(reader.GetOrdinal("country_name")))
+                        });
+                    }
+                }
+            }
+            return result with { Profiles = profiles };
         }
 
         /// <summary>

@@ -51,6 +51,16 @@ public class DatabaseVersionContractTests
             CompanioNationAPI.DatabaseUpdateState.AccountSafetyMinimumSchemaVersion));
     }
 
+    [Fact]
+    public void BrowseNearbyFloorIsAtLeastAsNewAsTheAdminPhotoScanFloor()
+    {
+        // The SEO nearby-fallback proc ships after the admin image-scan release; its floor
+        // must not be older or a gated browse page could run against a schema that lacks it.
+        Assert.False(ClientVersion.IsOlderThan(
+            CompanioNationAPI.DatabaseUpdateState.BrowseNearbyMinimumSchemaVersion,
+            CompanioNationAPI.DatabaseUpdateState.AdminPhotoScanMinimumSchemaVersion));
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("")]

@@ -44,6 +44,33 @@ Rules:
 
 ## Unreleased
 
+### Fixed - notification settings link on web, Android TWA and iOS
+
+`window.cnOpenNotificationSettings` no longer navigates to `chrome://settings/content/notifications` (browsers block it) and the Android TWA intent is fixed: `android.settings.APP_NOTIFICATION_SETTINGS` is handled by the system Settings app, so the app package is now passed as the `S.android.provider.extra.APP_PACKAGE` string extra instead of a `package=` target that silently resolved to nothing. Added `window.cnNotificationSettingsPlatform()` (`web` / `android_twa` / `ios`). Settings hides the button on the web and shows browser instructions instead, keeps the button on the native shells, and re-reads push state when the app returns to the foreground (`OnSettingsVisible` via `visibilitychange`). The iOS wrapper registers the `open-notification-settings` message handler and opens the app's notification settings (iOS 16+ `openNotificationSettingsURLString`, otherwise `openSettingsURLString`).
+
+- `Verify:` `CompanioNationPWA.Tests/Js/notification-settings.test.js`; UI test `settings.spec.ts` "notification settings section renders with a usable or explained state".
+- `Risk:` push notification Settings rendering and the shared `pwa-install.js` script; other push helpers are untouched.
+- `Files:` `CompanioNationPWA/wwwroot/pwa-install.js`, `CompanioNationPWA/Pages/Settings.razor`, `CompanioNationPWA/Resources/Pages/Settings.*.resx`, `CompanioNationPWA.Tests/Js/notification-settings.test.js`, `ios-app/pwa-shell/WebView.swift`, `ios-app/pwa-shell/ViewController.swift`.
+- `Commit:` pending
+
+### Fixed - new-version refresh toast no longer wraps on mobile
+
+The update toast's message span now wraps internally and shrinks beside the Refresh button instead of forcing the button onto its own left-aligned line on narrow screens. Wider layouts are unchanged.
+
+- `Verify:` `resilience.spec.ts` "update prompt appears on a version-skew hub response and can be dismissed" now checks at a 360px viewport that the Refresh button overlaps the message vertically (same row) and the toast stays on screen.
+- `Risk:` only the update-toast prompt styling; the progress/failure states keep their own rules.
+- `Files:` `CompanioNationPWA/Layout/MainLayout.razor.css`.
+- `Commit:` pending
+
+### Changed - SEO browse nearby fallback data (shared DTO + DB method)
+
+Added the optional `BrowseProfilesResult.OriginCityName` and `Database.BrowseNearbyProfilesAsync` (shared result-set reader with `BrowseProfilesAsync`, gated on `DatabaseUpdateState.BrowseNearbyMinimumSchemaVersion` so an older schema skips the fallback). The Services browse page uses it when a city has no profiles; see the Services entry.
+
+- `Verify:` `DatabaseVersionContractTests` (new `BrowseNearbyFloorIsAtLeastAsNewAsTheAdminPhotoScanFloor`); Services UI test "an empty city page falls back to companions nearby".
+- `Risk:` the existing city browse query shares the extracted reader; behavior is unchanged when the city has profiles.
+- `Files:` `CompanioNation.Shared/SharedTypes.cs`, `CompanioNationAPI/Database.cs`, `CompanioNationAPI/DatabaseUpdateState.cs`, `CompanioNation.Shared.Tests/DatabaseVersionContractTests.cs`.
+- `Commit:` pending
+
 ### Added - Amazon SES delivery event parser and SNS webhook
 
 Added `SesDeliveryEventParser` (maps SES `Bounce`/`Delivery` events to `EmailDeliveryState`) and `SnsNotificationVerifier` (verifies SNS signatures — SignatureVersion 1 SHA1 and 2 SHA256 — against AWS's signing certificate). New `POST /api/email/ses-events` endpoint (`MapSesEmailEvents`) verifies the SNS signature for every message type, requires `TopicArn` to match `COMPANIONATION_SES_EVENTS_TOPIC_ARN` (cross-topic spoofing guard), confirms SNS subscriptions after validating the AWS `SubscribeURL` host, rejects unverifiable messages, and records delivery outcomes the same way the ACS Event Grid endpoint does. The SES transport in Services routes sends through a configuration set so these events are published.

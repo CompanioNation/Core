@@ -370,4 +370,10 @@
   <data name="Settings_NotificationsDeniedHelp" xml:space="preserve">
     <value>如果您在应用中允许通知后，此处仍显示为已阻止，请卸载并重新安装 CompanioNation — 必须重新安装应用才能重置其阻止通知的状态。</value>
   </data>
+  <data name="Settings_NotificationsDeniedHelpBrowser" xml:space="preserve">
+    <value>要重新开启通知，请打开此页面在当前浏览器中的网站设置（通常位于地址栏的锁形或网站控件图标中），允许 CompanioNation 的通知，然后重新加载页面。</value>
+  </data>
+  <data name="Settings_NotificationsDeniedHelpIos" xml:space="preserve">
+    <value>请在设备的“设置”应用中允许 CompanioNation 的通知，然后返回应用。</value>
+  </data>
 </root>

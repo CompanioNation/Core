@@ -31,6 +31,13 @@ public static class DatabaseUpdateState
     /// </summary>
     public const string AdminPhotoScanMinimumSchemaVersion = "26.12.25.0";
 
+    /// <summary>
+    /// Schema release that introduced the SEO browse nearby-fallback stored procedure
+    /// (cn_browse_nearby_profiles). An older schema simply skips the fallback instead of
+    /// failing the city page.
+    /// </summary>
+    public const string BrowseNearbyMinimumSchemaVersion = "26.12.29.0";
+
     private static volatile string? _currentVersion;
     private static volatile bool _inProgress;
 

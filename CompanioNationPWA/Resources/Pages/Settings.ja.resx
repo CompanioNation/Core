@@ -370,4 +370,10 @@
   <data name="Settings_NotificationsDeniedHelp" xml:space="preserve">
     <value>アプリで通知を許可した後もここでブロックされたまま表示される場合は、CompanioNation をアンインストールして再インストールしてください。ブロックされた通知状態をリセットするには再インストールが必要です。</value>
   </data>
+  <data name="Settings_NotificationsDeniedHelpBrowser" xml:space="preserve">
+    <value>通知を再度有効にするには、このページのブラウザのサイト設定（通常、アドレスバーの鍵またはサイトコントロールのアイコンから開けます）を開き、CompanioNation の通知を許可してからページを再読み込みしてください。</value>
+  </data>
+  <data name="Settings_NotificationsDeniedHelpIos" xml:space="preserve">
+    <value>端末の設定アプリで CompanioNation の通知を許可してから、アプリに戻ってください。</value>
+  </data>
 </root>

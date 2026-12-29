@@ -315,15 +315,20 @@ body {
     display: flex;
     align-items: center;
     gap: 0.75em;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
 }
 
-.update-toast span {
-    white-space: nowrap;
+/* Let the "new version available" message shrink and wrap internally on narrow
+   screens so the Refresh button stays on the same row (centered) instead of
+   dropping onto its own left-aligned line. Wider screens are unchanged. */
+.update-toast-prompt > span:first-child {
+    white-space: normal;
+    min-width: 0;
 }
 
 .update-toast .update-toast-failure {
-    flex-basis: 100%;
+    flex: 0 1 auto;
+    min-width: 0;
     white-space: normal;
 }
 

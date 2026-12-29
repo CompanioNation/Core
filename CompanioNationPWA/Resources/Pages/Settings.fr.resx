@@ -370,4 +370,10 @@
   <data name="Settings_NotificationsDeniedHelp" xml:space="preserve">
 	<value>Si les notifications restent indiquées comme bloquées ici après les avoir autorisées dans l'application, désinstallez et réinstallez CompanioNation — l'application doit être réinstallée pour réinitialiser son état de blocage des notifications.</value>
   </data>
+  <data name="Settings_NotificationsDeniedHelpBrowser" xml:space="preserve">
+    <value>Pour réactiver les notifications, ouvrez les paramètres du site de ce navigateur pour cette page (généralement via l'icône de cadenas ou de contrôles du site dans la barre d'adresse), autorisez les notifications pour CompanioNation, puis rechargez la page.</value>
+  </data>
+  <data name="Settings_NotificationsDeniedHelpIos" xml:space="preserve">
+    <value>Autorisez les notifications pour CompanioNation dans l'app Réglages de votre appareil, puis revenez dans l'application.</value>
+  </data>
 </root>

@@ -433,35 +433,70 @@ window.cnSettingsSetDotNetRef = function (ref) {
     window.cnSettingsDotNet = ref;
 };
 
-// Opens the OS app-notification settings for the TWA (or falls back to the
-// browser's site settings for that origin). Needed because once the web-layer
-// Notification.permission is 'denied' the browser/TWA will never re-prompt, and
-// on Android 13+ the OS app permission is what controls the TWA's notifications.
-window.cnOpenNotificationSettings = function () {
+// Which notification-settings destination this shell can actually open:
+//   'ios'         - native iOS wrapper (opens the app's page in the Settings app)
+//   'android_twa' - Android Trusted Web Activity (opens the app's notification settings)
+//   'web'         - a browser tab / installed PWA: browsers block chrome:// and about:
+//                   navigation from page script, so there is nothing to open and the
+//                   UI shows manual instructions instead.
+window.cnNotificationSettingsPlatform = function () {
     try {
         if (typeof window.isNativeIosApp === 'function' && window.isNativeIosApp()) {
-            // iOS notification settings deep link (best-effort in the wrapper).
-            if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers['open-notification-settings']) {
-                window.webkit.messageHandlers['open-notification-settings'].postMessage(null);
-                return;
-            }
-            return;
+            return 'ios';
         }
     } catch (e) { /* fall through */ }
 
     try {
         if (document.referrer && document.referrer.indexOf('android-app://') === 0) {
-            // TWA: open the Android app's notification settings directly.
-            location.href = 'intent://com.companionation.app#Intent;action=android.settings.APP_NOTIFICATION_SETTINGS;package=com.companionation.app;end';
-            return;
+            return 'android_twa';
         }
     } catch (e) { /* fall through */ }
 
-    try {
-        // Plain browser: Chrome's per-origin notification settings are not
-        // deep-linkable, so fall back to the site settings page.
-        location.href = 'chrome://settings/content/notifications';
-    } catch (e) { /* ignore */ }
+    return 'web';
+};
+
+// Opens the OS notification settings for the native wrappers. Returns true when a
+// deep link was dispatched; returns false on the web, where no browser settings
+// page can be opened from script (see cnNotificationSettingsPlatform).
+window.cnOpenNotificationSettings = function () {
+    var platform = window.cnNotificationSettingsPlatform();
+
+    if (platform === 'ios') {
+        try {
+            if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers['open-notification-settings']) {
+                window.webkit.messageHandlers['open-notification-settings'].postMessage(null);
+                return true;
+            }
+        } catch (e) { /* ignore */ }
+        return false;
+    }
+
+    if (platform === 'android_twa') {
+        try {
+            // APP_NOTIFICATION_SETTINGS is handled by the system Settings app, so the
+            // intent must NOT set a target package; the app package is passed as the
+            // EXTRA_APP_PACKAGE string extra (S.) instead. The previous `package=` form
+            // resolved against com.companionation.app, which has no such activity, so the
+            // intent silently did nothing.
+            location.href = 'intent://#Intent;action=android.settings.APP_NOTIFICATION_SETTINGS;S.android.provider.extra.APP_PACKAGE=com.companionation.app;end';
+            return true;
+        } catch (e) { /* ignore */ }
+    }
+
+    return false;
+};
+
+// Re-reads the push state when the app returns to the foreground (e.g. after the
+// user enables notifications in the OS/browser settings and comes back). Bound
+// once; the handler forwards to whichever Settings instance currently holds the ref.
+window.cnSettingsRegisterVisibilityRefresh = function () {
+    if (window._cnSettingsVisibilityBound) return;
+    window._cnSettingsVisibilityBound = true;
+    document.addEventListener('visibilitychange', function () {
+        if (document.visibilityState === 'visible' && window.cnSettingsDotNet) {
+            window.cnSettingsDotNet.invokeMethodAsync('OnSettingsVisible');
+        }
+    });
 };
 
 window.cnSettingsClearDotNetRef = function () {
