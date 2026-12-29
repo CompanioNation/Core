@@ -44,6 +44,15 @@ Rules:
 
 ## Unreleased
 
+### Fixed - public email-event webhooks no longer email on junk input
+
+The anonymous `/api/email/ses-events` and `/api/email/events` endpoints logged malformed JSON, an invalid ACS token, and an invalid/unverifiable SNS signature through `ErrorLog.LogErrorException` / `ErrorLog.LogErrorMessage`, so any bot (or an empty-body probe) could burn the budgeted error-email quota (6 per 30 minutes). Those junk-input rejections are now Info breadcrumbs carrying the real detail (`ErrorLog.LogInfo`); the missing-configuration and database-write failures stay loud. Response codes are unchanged (400 / 401).
+
+- `Verify:` `POST /api/email/ses-events` with an empty body returns 400 and writes an Info trace (no error email); the next SES delivery event still records `email_delivery_state`.
+- `Risk:` only the logging level of rejected webhook requests; signature/topic validation and delivery recording are unchanged.
+- `Files:` `CompanioNationAPI\CoreServiceExtensions.cs`.
+- `Commit:` pending
+
 ### Fixed - notification settings link on web, Android TWA and iOS
 
 `window.cnOpenNotificationSettings` no longer navigates to `chrome://settings/content/notifications` (browsers block it) and the Android TWA intent is fixed: `android.settings.APP_NOTIFICATION_SETTINGS` is handled by the system Settings app, so the app package is now passed as the `S.android.provider.extra.APP_PACKAGE` string extra instead of a `package=` target that silently resolved to nothing. Added `window.cnNotificationSettingsPlatform()` (`web` / `android_twa` / `ios`). Settings hides the button on the web and shows browser instructions instead, keeps the button on the native shells, and re-reads push state when the app returns to the foreground (`OnSettingsVisible` via `visibilitychange`). The iOS wrapper registers the `open-notification-settings` message handler and opens the app's notification settings (iOS 16+ `openNotificationSettingsURLString`, otherwise `openSettingsURLString`).

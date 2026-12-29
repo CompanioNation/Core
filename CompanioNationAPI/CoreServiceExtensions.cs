@@ -192,7 +192,10 @@ public static class CoreServiceExtensions
 
             if (!TokenEquals(expected, supplied))
             {
-                await ErrorLog.LogErrorMessage("Email events endpoint rejected a request with an invalid token.");
+                // Public endpoint: a wrong/missing token is junk or bot traffic, not a feature
+                // failure — an emailed error would let anyone burn the budgeted error-email quota.
+                // The detail is still recorded as a breadcrumb so nothing is lost.
+                await ErrorLog.LogInfo("Email events endpoint rejected a request with an invalid token.");
                 return Results.StatusCode(StatusCodes.Status401Unauthorized);
             }
 
@@ -203,7 +206,7 @@ public static class CoreServiceExtensions
             }
             catch (JsonException ex)
             {
-                await ErrorLog.LogErrorException(ex, "Email events endpoint received malformed JSON");
+                await ErrorLog.LogInfo($"Email events endpoint received malformed JSON: {ex.Message}");
                 return Results.BadRequest();
             }
 
@@ -274,7 +277,10 @@ public static class CoreServiceExtensions
             }
             catch (JsonException ex)
             {
-                await ErrorLog.LogErrorException(ex, "SES events endpoint received malformed JSON");
+                // Public endpoint: an empty/non-JSON body is junk or bot traffic, not a feature
+                // failure — an emailed error would let anyone burn the budgeted error-email quota.
+                // The detail is still recorded as a breadcrumb so nothing is lost.
+                await ErrorLog.LogInfo($"SES events endpoint received malformed JSON: {ex.Message}");
                 return Results.BadRequest();
             }
 
@@ -291,7 +297,7 @@ public static class CoreServiceExtensions
                 using var verifierClient = httpClientFactory.CreateClient();
                 if (!await SnsNotificationVerifier.VerifyAsync(root, verifierClient))
                 {
-                    await ErrorLog.LogErrorMessage("SES events endpoint rejected an SNS message with an invalid or unverifiable signature.");
+                    await ErrorLog.LogInfo("SES events endpoint rejected an SNS message with an invalid or unverifiable signature.");
                     return Results.StatusCode(StatusCodes.Status401Unauthorized);
                 }
 
