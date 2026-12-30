@@ -60,6 +60,14 @@ else if (activeView == AdminView.Dashboard)
                 </div>
                 <span class="tool-card-arrow">›</span>
             </button>
+            <button class="tool-card" @onclick="OpenReports">
+                <span class="tool-card-icon">🚩</span>
+                <div class="tool-card-text">
+                    <strong>Reports</strong>
+                    <span>Review pending user reports and resolve them</span>
+                </div>
+                <span class="tool-card-arrow">›</span>
+            </button>
         </div>
 
         @* ========== Notifications Section ========== *@
@@ -1232,6 +1240,80 @@ else if (activeView == AdminView.EmailQueue)
         </div>
     </div>
 }
+else if (activeView == AdminView.Reports)
+{
+    <div class="admin-panel">
+        <div class="stats-header">
+            <h3>Pending Reports</h3>
+            <div>
+                <button class="btn btn-sm btn-outline-secondary" @onclick="LoadPendingReports" disabled="@isLoadingReports">
+                    @(isLoadingReports ? "Refreshing…" : "🔄 Refresh")
+                </button>
+                <button class="btn btn-sm btn-outline-secondary" @onclick="BackToDashboard">← Back</button>
+            </div>
+        </div>
+
+        <div class="tool-section tool-section-safe" style="margin-top:12px;">
+            <div class="tool-section-header">
+                <span class="tool-section-icon">🚩</span>
+                <div>
+                    <h4>Report Queue</h4>
+                    <p class="tool-section-desc">Unresolved user reports, oldest first. Resolve each report as reviewed, action taken, or dismissed.</p>
+                </div>
+            </div>
+
+            @if (!string.IsNullOrWhiteSpace(reportsMessage))
+            {
+                <p class="@(reportsMessageIsError ? "maintenance-error" : "maintenance-result")">@reportsMessage</p>
+            }
+
+            @if (isLoadingReports && pendingReports == null)
+            {
+                <div class="spinner-container"><div class="spinner"></div><p class="maintenance-message">Loading reports…</p></div>
+            }
+            else if (pendingReports == null || pendingReports.Count == 0)
+            {
+                <p class="text-muted reports-empty">No pending reports.</p>
+            }
+            else
+            {
+                <table class="table table-sm reports-table">
+                    <thead>
+                        <tr>
+                            <th>#</th>
+                            <th>Reported</th>
+                            <th>Reporter</th>
+                            <th>Type</th>
+                            <th>Reason</th>
+                            <th>Detail</th>
+                            <th>Created (UTC)</th>
+                            <th>Resolve</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var report in pendingReports)
+                        {
+                            <tr class="report-row" data-report-id="@report.ReportId">
+                                <td>@report.ReportId</td>
+                                <td>@report.ReportedName <span class="text-muted">(#@report.ReportedUserId)</span></td>
+                                <td>@report.ReporterName <span class="text-muted">(#@report.ReporterUserId)</span></td>
+                                <td>@ReportTypeLabel(report.ReportType)</td>
+                                <td>@ReportReasonLabel(report.ReportReason)</td>
+                                <td>@report.ReportDetail</td>
+                                <td>@report.CreatedAt.ToString("yyyy-MM-dd HH:mm")</td>
+                                <td style="white-space:nowrap;">
+                                    <button class="btn btn-outline-info btn-sm" @onclick="() => ResolveReport(report, ReportStatuses.Reviewed)" disabled="@(resolvingReportId != 0)">Reviewed</button>
+                                    <button class="btn btn-outline-danger btn-sm" @onclick="() => ResolveReport(report, ReportStatuses.ActionTaken)" disabled="@(resolvingReportId != 0)">Action Taken</button>
+                                    <button class="btn btn-outline-secondary btn-sm" @onclick="() => ResolveReport(report, ReportStatuses.Dismissed)" disabled="@(resolvingReportId != 0)">Dismiss</button>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+        </div>
+    </div>
+}
 else if (activeView == AdminView.ScamScan)
 {
     <div class="admin-panel">
@@ -1397,7 +1479,7 @@ else if (activeView == AdminView.ScamScan)
 </script>
 
 @code {
-    private enum AdminView { Dashboard, UserEditor, Statistics, ScamScan, Badges, DailyAdviceRecovery, EmailQueue }
+    private enum AdminView { Dashboard, UserEditor, Statistics, ScamScan, Badges, DailyAdviceRecovery, EmailQueue, Reports }
 
     private bool? IsAdministrator = null;
     private AdminView activeView = AdminView.Dashboard;
@@ -1411,6 +1493,13 @@ else if (activeView == AdminView.ScamScan)
     private bool isRegeneratingAdvice = false;
     private string recoveryResult = string.Empty;
     private bool recoveryResultIsError = false;
+
+    // Pending reports
+    private List<PendingReport>? pendingReports;
+    private bool isLoadingReports = false;
+    private string reportsMessage = string.Empty;
+    private bool reportsMessageIsError = false;
+    private int resolvingReportId = 0;
 
     // Site Statistics
     private SiteStats? siteStats;
@@ -1681,6 +1770,105 @@ else if (activeView == AdminView.ScamScan)
         activeView = AdminView.EmailQueue;
         await LoadEmailQueue();
     }
+
+    // ========== Reports ==========
+
+    private async Task OpenReports()
+    {
+        activeView = AdminView.Reports;
+        pendingReports = null;
+        reportsMessage = string.Empty;
+        reportsMessageIsError = false;
+        await LoadPendingReports();
+    }
+
+    private async Task LoadPendingReports()
+    {
+        if (isLoadingReports) return;
+        isLoadingReports = true;
+        reportsMessage = string.Empty;
+        reportsMessageIsError = false;
+        StateHasChanged();
+
+        try
+        {
+            var reports = await SignalRClient.GetPendingReportsAsync();
+            if (reports == null)
+            {
+                reportsMessage = "Failed to load pending reports.";
+                reportsMessageIsError = true;
+            }
+            else
+            {
+                pendingReports = reports;
+            }
+        }
+        catch (Exception ex)
+        {
+            SignalRClient?.LogError(ex, "Admin.LoadPendingReports");
+            reportsMessage = "Error loading pending reports.";
+            reportsMessageIsError = true;
+        }
+        finally
+        {
+            isLoadingReports = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task ResolveReport(PendingReport report, int status)
+    {
+        if (resolvingReportId != 0) return;
+        resolvingReportId = report.ReportId;
+        reportsMessage = string.Empty;
+        StateHasChanged();
+
+        try
+        {
+            bool ok = await SignalRClient.ResolveReportAsync(report.ReportId, status);
+            await LoadPendingReports();
+            if (ok)
+            {
+                reportsMessage = $"Report #{report.ReportId} resolved.";
+                reportsMessageIsError = false;
+            }
+            else
+            {
+                reportsMessage = $"Failed to resolve report #{report.ReportId}.";
+                reportsMessageIsError = true;
+            }
+        }
+        catch (Exception ex)
+        {
+            SignalRClient?.LogError(ex, "Admin.ResolveReport");
+            reportsMessage = "Error resolving report.";
+            reportsMessageIsError = true;
+        }
+        finally
+        {
+            resolvingReportId = 0;
+            StateHasChanged();
+        }
+    }
+
+    private static string ReportTypeLabel(int reportType) => reportType switch
+    {
+        ReportTypes.Profile => "Profile",
+        ReportTypes.Message => "Message",
+        ReportTypes.Photo => "Photo",
+        _ => reportType.ToString()
+    };
+
+    private static string ReportReasonLabel(int reason) => reason switch
+    {
+        ReportReasons.Harassment => "Harassment",
+        ReportReasons.Spam => "Spam",
+        ReportReasons.HateSpeech => "Hate Speech",
+        ReportReasons.ExplicitContent => "Explicit Content",
+        ReportReasons.Impersonation => "Impersonation",
+        ReportReasons.Other => "Other",
+        _ => reason.ToString()
+    };
 
     private int? SelectedEmailKind
         => emailQueueKindFilter switch { "system" => (int)EmailMessageKind.System, "user" => (int)EmailMessageKind.UserFacing, _ => null };

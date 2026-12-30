@@ -11,13 +11,19 @@
 
     <h3>@Loc["Contest_Leaderboard"]</h3>
 
+    <div class="leaderboard-share">
+        <ShareButton ShareTitle="CompanioNation Contest"
+                     ShareText="Check out the CompanioNation contest leaderboard!"
+                     ShareUrl="@($"{Util.SiteBaseUrl}/Contest")" />
+    </div>
+
     @if (leaderboard == null)
     {
         <p>@Loc["Contest_Loading"]</p>
     }
     else if (!leaderboard.Any())
     {
-        <p>@(new MarkupString(Loc["Contest_Empty"].Value))</p>
+        <p class="leaderboard-empty">@(new MarkupString(Loc["Contest_Empty"].Value))</p>
     }
     else
     {
@@ -32,11 +38,11 @@
             <tbody>
                 @foreach (var companion in leaderboard)
                 {
-                    <tr>
+                    <tr class="leaderboard-row">
                         <td>@(leaderboard.IndexOf(companion) + 1)</td>
                         <td>
                             <ThumbnailComponent ImageUrl="@Util.GetPhotoUrl(companion.Images != null && companion.Images.Any() ? companion.Images[0] : Guid.Empty)" Alt="@Loc["Contest_UserThumbnail"]" ThumbnailSize="2.5em" Circle="true" />
-                            @companion.Name</td>
+                            <a class="leaderboard-profile-link" href="/s/browse/profile/@companion.UserId">@companion.Name</a></td>
                         <td>@companion.Referrals</td>
                     </tr>
                 }

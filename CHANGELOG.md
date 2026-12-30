@@ -44,6 +44,33 @@ Rules:
 
 ## Unreleased
 
+### Added - Contest page and Admin Reports resolution view
+
+The existing `ContestLeaderBoard` component is now routed at `/Contest` (public allowlist), with profile links on each row and a Web Share action. The Admin panel gains a Reports view that lists pending reports from `GetPendingReports` and resolves them as Reviewed, Action Taken or Dismissed via `ResolveReport`, including an explicit empty-queue state.
+
+- `Verify:` UI tests `contest.spec.ts` (empty state, ranked referral rows, profile links, share action) and `admin.spec.ts` "admin views and resolves pending reports, including empty queues and competing updates".
+- `Risk:` public `/Contest` route and Admin navigation; the hub methods and stored procedures were unchanged.
+- `Files:` `CompanioNationPWA/Pages/Contest.razor`, `CompanioNationPWA/Components/ContestLeaderBoard.razor`, `CompanioNationPWA/Layout/MainLayout.razor`, `CompanioNationPWA/Pages/Admin.razor`.
+- `Commit:` pending
+
+### Fixed - CompanioNita streaming failures surface in the chat
+
+The streaming catch paths (`StreamAskCompanioNitaAsync` and `StreamAskCompanioNitaAboutConversationAsync`) now prefix the friendly failure text with the `⚠️` marker, so `Home.razor` renders it in the assistant bubble and `Messages.razor` renders it in the insight bubble instead of treating it as a successful empty answer during the re-sync. The saved prompt remains in the thread and in the database.
+
+- `Verify:` UI test `companionita.spec.ts` "provider failure surfaces an error, keeps the saved prompt, and a retry succeeds"; "cancellation and disconnect mid-stream keep the prompt and allow a retry".
+- `Risk:` all CompanioNita streaming failure paths; the non-streaming `AskCompanioNita` wording is unchanged.
+- `Files:` `CompanioNationPWA/CompanioNationSignalRClient.cs`.
+- `Commit:` pending
+
+### Database - web subscription expiry no longer moves backwards on delayed callbacks
+
+`cn_set_subscription_expiry` now only advances `subscription_expiry` (the previous expiry is retained when a delayed/out-of-order callback carries an older date). The DACPAC changed; staging has not been republished yet. See the Services `Database` entry for the deployment note.
+
+- `Verify:` Services UI test `billing.spec.ts` "duplicate and delayed payment callbacks do not duplicate outcomes or shorten entitlement".
+- `Risk:` Buy Me a Coffee and Square webhook expiry writes; revocation paths use separate stored procedures and are unchanged.
+- `Files:` `CompanioNationDB/dbo/Stored Procedures/cn_set_subscription_expiry.sql`.
+- `Commit:` pending
+
 ### Fixed - public email-event webhooks no longer email on junk input
 
 The anonymous `/api/email/ses-events` and `/api/email/events` endpoints logged malformed JSON, an invalid ACS token, and an invalid/unverifiable SNS signature through `ErrorLog.LogErrorException` / `ErrorLog.LogErrorMessage`, so any bot (or an empty-body probe) could burn the budgeted error-email quota (6 per 30 minutes). Those junk-input rejections are now Info breadcrumbs carrying the real detail (`ErrorLog.LogInfo`); the missing-configuration and database-write failures stay loud. Response codes are unchanged (400 / 401).

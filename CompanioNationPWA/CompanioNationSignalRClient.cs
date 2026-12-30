@@ -2323,7 +2323,7 @@ namespace CompanioNationPWA
                 {
                     await LogError(ex);
                 }
-                return "CompanioNita is having trouble right now. Please try again in a moment.";
+                return "⚠️ CompanioNita is having trouble right now. Please try again in a moment.";
             }
         }
         /// <summary>Sends a message to CompanioNita and returns its reply; an ⚠️-prefixed message on subscription limits, or an ERROR string on failure.</summary>
@@ -2405,7 +2405,7 @@ namespace CompanioNationPWA
                 {
                     await LogError(ex);
                 }
-                return "CompanioNita is having trouble right now. Please try again in a moment.";
+                return "⚠️ CompanioNita is having trouble right now. Please try again in a moment.";
             }
         }
 

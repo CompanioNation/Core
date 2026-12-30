@@ -20,10 +20,15 @@ BEGIN
 	DECLARE @previous_expiry DATETIME;
 	SELECT @previous_expiry = subscription_expiry FROM cn_users WHERE email = @email AND is_deleted = 0;
 
-	-- Update subscription expiry and optionally payment system.
+	-- Update subscription expiry and optionally payment system. Expiry only advances:
+	-- web providers deliver at-least-once and can deliver an older event late, and a
+	-- delayed callback must never shorten a subscription the user already paid for.
 	UPDATE cn_users 
 	SET 
-		subscription_expiry = @expiry_date,
+		subscription_expiry = CASE
+			WHEN subscription_expiry IS NULL OR @expiry_date > subscription_expiry THEN @expiry_date
+			ELSE subscription_expiry
+		END,
 		payment_system = COALESCE(@payment_system, payment_system)
 	WHERE email = @email AND is_deleted = 0;
 
