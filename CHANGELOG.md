@@ -44,6 +44,37 @@ Rules:
 
 ## Unreleased
 
+### Fixed - first load of a new build no longer shows a pointless refresh toast
+
+The connect handshake raised the "new version available — refresh" toast whenever the
+server's version differed from the value stored in `localStorage["_currentVersion"]` by the
+previous visit. The first load after a deploy has already downloaded and booted the new build
+(framework boot files and fingerprinted `_framework` assets are network-first), so that
+stored value is merely older: the toast fired immediately after the slow first load of the
+new version, and again after a refresh prompted by a `ClientUpgradeRequired` result, which
+never ran the handshake that updates the stored value. The prompt is now driven only by
+`IsClientStaleForServerVersion` — the running client bundle's version vs. the server's — the
+one condition a refresh can actually fix.
+
+The service worker's same-origin cache-miss fetch now uses `cache: 'default'` instead of
+forcing `no-cache`, so the reloaded build after an update is served from the browser's HTTP
+cache for `immutable` fingerprinted assets instead of one revalidation round trip per asset.
+Stable-named assets are served `Cache-Control: no-cache` by the host and still revalidate.
+
+- `Verify:` `dotnet test --filter-class "*VersionSkewReportingTests*"` (new cases
+  `WhenTheRunningClientIsAlreadyTheServerVersionThenItIsNotStale`,
+  `WhenServerVersionDiffersFromTheRunningClientVersionThenTheClientIsStale`,
+  `WhenTheServerVersionIsUnknownThenTheClientIsNotStale`); `node
+  CompanioNationPWA.Tests/Js/pwa-update-flow.test.js` and `pwa-update-browser.test.js`;
+  manually, deploy a new build, load the app once — it boots the new build with no update toast.
+- `Risk:` the handshake's version bookkeeping and the service worker's cache-miss network
+  path; `ClientUpgradeRequired` / `_versionMismatch` skew handling and the update toast for a
+  genuinely stale tab are unchanged.
+- `Files:` `CompanioNationPWA/CompanioNationSignalRClient.cs`,
+  `CompanioNationPWA/wwwroot/service-worker.published.js`,
+  `CompanioNationPWA.Tests/VersionSkewReportingTests.cs`.
+- `Commit:` pending
+
 ### Added - Contest page and Admin Reports resolution view
 
 The existing `ContestLeaderBoard` component is now routed at `/Contest` (public allowlist), with profile links on each row and a Web Share action. The Admin panel gains a Reports view that lists pending reports from `GetPendingReports` and resolves them as Reviewed, Action Taken or Dismissed via `ResolveReport`, including an explicit empty-queue state.

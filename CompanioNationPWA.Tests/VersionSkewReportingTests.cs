@@ -103,6 +103,28 @@ public class VersionSkewReportingTests
     }
 
     [Fact]
+    public void WhenServerVersionDiffersFromTheRunningClientVersionThenTheClientIsStale()
+    {
+        Assert.True(Exposed.IsClientStaleForServerVersion("26.12.29.2231", "26.12.29.1400"));
+    }
+
+    [Fact]
+    public void WhenTheRunningClientIsAlreadyTheServerVersionThenItIsNotStale()
+    {
+        // The first load after a deploy has already downloaded and booted the new build.
+        // The version stored by the previous visit must never prompt a refresh for it.
+        Assert.False(Exposed.IsClientStaleForServerVersion("26.12.29.2231", "26.12.29.2231"));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    public void WhenTheServerVersionIsUnknownThenTheClientIsNotStale(string? serverVersion)
+    {
+        Assert.False(Exposed.IsClientStaleForServerVersion(serverVersion, "26.12.29.2231"));
+    }
+
+    [Fact]
     public void WhenReportIsOrdinaryThenItIsNotVersionSkew()
     {
         Assert.False(Exposed.IsVersionSkewReport(
@@ -133,5 +155,8 @@ public class VersionSkewReportingTests
 
         public static bool IsVersionSkewReport(string? message, Exception? ex, string? additionalInfo, bool versionMismatch)
             => CompanioNationSignalRClient.IsVersionSkewReport(message, ex, additionalInfo, versionMismatch);
+
+        public static bool IsClientStaleForServerVersion(string? serverVersion, string? clientVersion)
+            => CompanioNationSignalRClient.IsClientStaleForServerVersion(serverVersion, clientVersion);
     }
 }

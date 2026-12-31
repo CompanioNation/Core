@@ -356,7 +356,12 @@ async function onFetch(event) {
             // Make sure to use mode: 'cors' for Cross-Origin requests, so that we can cache it
             networkResponse = await fetch(request, { mode: 'cors', cache: 'no-cache' });
         } else {
-            networkResponse = await fetch(request, { cache: 'no-cache' });
+            // Same-origin cache miss: let the browser's HTTP cache answer when it can.
+            // Fingerprinted _framework assets (.wasm/.dll) are served `immutable`, so the
+            // reloaded build after an update gets them with NO network round trip instead
+            // of one forced revalidation per asset. Stable-named assets are served
+            // `Cache-Control: no-cache` by the host, so they still revalidate.
+            networkResponse = await fetch(request, { cache: 'default' });
         }
         if (networkResponse) {
             // Allow redirects (3xx) to pass through immediately

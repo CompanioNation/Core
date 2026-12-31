@@ -819,26 +819,17 @@ namespace CompanioNationPWA
                 }
 
 
-                string previousVersion = await _jsRuntime.InvokeAsync<string>("localStorage.getItem", "_currentVersion");
                 _currentVersion = string.IsNullOrEmpty(serverVersion) ? null : serverVersion;
 
-                await _jsRuntime.InvokeVoidAsync("localStorage.setItem", "_currentVersion", _currentVersion ?? string.Empty);
-
-                if (previousVersion != null && !string.IsNullOrEmpty(_currentVersion) && _currentVersion != previousVersion)
-                {
-                    // The service worker will pick up the new assets on its next
-                    // update check. Show a non-intrusive toast so the user can
-                    // refresh at their convenience.
-                    OnUpdateAvailable?.Invoke();
-                }
-
                 // Detect client/server version skew. Both sides load their own copy
-                // of CompanioNation.Shared, so a mismatch means one side is stale.
-                // This is exactly what causes hub "parameter mismatch" failures after
-                // a partial deploy (e.g. a cached client talking to an older server).
-                // Surface the update prompt instead of letting hub calls fail loudly.
-                _versionMismatch = !string.IsNullOrEmpty(_currentVersion) &&
-                                   !string.Equals(Util.GetCurrentVersion(), _currentVersion, StringComparison.Ordinal);
+                // of CompanioNation.Shared, so a mismatch means THIS running bundle is
+                // stale — the only case a refresh can fix. Never compare against the
+                // version stored by the previous visit: after a deploy the first load has
+                // already downloaded and booted the new build, so that stored value is
+                // merely older. Doing so raised a pointless "refresh for the new version"
+                // toast right after that slow first load — and again after a refresh that
+                // was prompted by a skew result which never ran this handshake.
+                _versionMismatch = IsClientStaleForServerVersion(_currentVersion, Util.GetCurrentVersion());
                 if (_versionMismatch)
                 {
                     OnUpdateAvailable?.Invoke();
@@ -2092,6 +2083,20 @@ namespace CompanioNationPWA
             await LogErrorPassive(formatted);
             await FlushLocalLogAsync();
         }
+
+        /// <summary>
+        /// True when the server's build version differs from the version compiled into THIS
+        /// running client bundle — the only condition a refresh can remedy. A server version
+        /// that merely changed since the previous visit is NOT skew: the browser has already
+        /// downloaded the new build (fingerprinted framework assets, boot files), so prompting
+        /// a refresh there just made the user reload the version they were already running.
+        /// Pure (no instance state) so it can be unit tested without a live JS runtime.
+        /// </summary>
+        /// <param name="serverVersion">Version reported by the server, or null/empty when unknown.</param>
+        /// <param name="clientVersion">Version of the bundle actually executing in the browser.</param>
+        protected static bool IsClientStaleForServerVersion(string? serverVersion, string? clientVersion) =>
+            !string.IsNullOrEmpty(serverVersion) &&
+            !string.Equals(clientVersion, serverVersion, StringComparison.Ordinal);
 
         /// <summary>
         /// True when a report is an artifact of a version upgrade rather than a product bug.
