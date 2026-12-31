@@ -65,6 +65,30 @@ public class VersionSkewReportingTests
     }
 
     [Theory]
+    // Exact 2026-12-31 production shape: iOS WebKit (all iOS browsers) words a failed module
+    // fetch as "Importing a module script failed." The server served the module with 200, so the
+    // fetch failed client-side (transient mobile network drop).
+    [InlineData("Importing a module script failed.")]
+    // Firefox's wording for the same failure.
+    [InlineData("error loading dynamically imported module: https://companionation.com/Components/ShadowDomElement.razor.js")]
+    public void WhenDynamicModuleImportFailsInWebKitOrFirefoxThenItIsVersionSkew(string exceptionMessage)
+    {
+        var ex = new JSException(exceptionMessage);
+
+        Assert.True(Exposed.IsVersionSkewReport(
+            "Client exception", ex, "JS module import failed: /Components/ShadowDomElement.razor.js", versionMismatch: false));
+    }
+
+    [Fact]
+    public void WhenWebKitModuleImportFailureIsOnlyInAdditionalInfoThenItIsVersionSkew()
+    {
+        Assert.True(Exposed.IsVersionSkewReport(
+            "Client exception", null,
+            "interopError=Importing a module script failed.",
+            versionMismatch: false));
+    }
+
+    [Theory]
     // (b) Whole-bundle skew: contract-shaped failures from a stale bundle.
     [InlineData(typeof(HubException))]
     [InlineData(typeof(JsonException))]

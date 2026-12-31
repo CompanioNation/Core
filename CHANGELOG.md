@@ -44,6 +44,56 @@ Rules:
 
 ## Unreleased
 
+### Changed - service worker serves the cached build until the user taps Refresh
+
+`service-worker.published.js` served framework boot files (`blazor.web.js` / `blazor.boot.json`)
+and root behavioral scripts (`pwa-install.js`, `/js/*.js`) NETWORK-FIRST, so after a deploy a
+returning user's first load fetched the NEW boot manifest, cache-missed every new fingerprinted
+`.wasm`/`.dll`, and re-downloaded the whole build — the "loads forever, then shows the refresh
+toast" behaviour. They are now CACHE-FIRST: a returning user boots the previous build instantly
+from the offline cache, the app detects the new version (via the per-build
+`/* Manifest version: … */` stamp in `service-worker.js` → waiting worker → toast), and the new
+build downloads only after the user taps Refresh (which `skipWaiting`s the worker). A partial
+cache is covered by the existing stale-boot guard in `wwwroot/index.html` (clears caches and
+reloads once). Fingerprinted `.wasm`/`.dll` were already cache-first and are unchanged.
+
+- **Verify:** `node CompanioNationPWA.Tests/Js/pwa-update-flow.test.js` (23 checks, incl. "cache-first serves the cached copy of a stable-named script"). Manually: deploy a new build, reopen the app in an already-visited browser — it loads fast (cached), shows the toast, and downloads the new build only after Refresh.
+- **Risk:** the whole PWA update path. Boot files and stable scripts are now served from the offline cache, so a new build reaches users only after they tap Refresh; the `index.html` stale-boot guard is the safety net for a partial cache.
+- **Files:** `CompanioNationPWA\wwwroot\service-worker.published.js`, `CompanioNationPWA.Tests\Js\pwa-update-flow.test.js`.
+- **Commit:** pending
+
+### Fixed - collocated module fetches retry once, and iOS/Firefox wording is version-skew, not an error email
+
+Two things changed for failed collocated JS module imports:
+
+1. **Retry before reporting.** `JsInteropExtensions.ImportModuleAsync` now retries the
+   `import()` once with a cache-busting specifier (`?_importretry=<unix-ms>`) before it reports
+   anything. WebKit (every iOS browser) caches a REJECTED `import()` promise for the exact URL,
+   so a same-URL retry fails instantly even after the network recovered; the cache-busted
+   retry re-attempts the fetch and recovers a transient blip with no toast and no report.
+   Bounded to a single retry, so a real 404 / deploy-skew still surfaces and raises the update
+   prompt.
+2. **Classify the remaining failures as skew, not errors.** `IsStaleAssetJsMessage` recognised
+   only Chromium's wording for a failed module import (`"Failed to fetch dynamically imported
+   module"`). Every iOS browser (all WebKit) words the same failure as
+   `"Importing a module script failed."` and Firefox as `"error loading dynamically imported
+   module"`. The classifier now matches all three — the same set `wwwroot/index.html`'s
+   stale-boot guard already uses — so a failure that survives the retry raises the
+   update-available prompt and writes one `LogInfo` breadcrumb instead of emailing the
+   developer.
+
+Motivated by the 2026-12-31 production report from an iPhone (iOS Chrome/WebKit) whose
+`/Components/ShadowDomElement.razor.js` import failed; App Insights shows the server served
+that module with HTTP 200 (62× 200 / 3× 304 / 0× 404 over 7 days, and a `200` ~180 ms after
+the client reported the failure), so the fetch failed client-side on a flaky mobile network.
+The same entry was also re-sent at 01:26:31 by the next connect's flush (at-least-once ack
+after a lost completion), which is expected buffering behaviour, not a second failure.
+
+- **Verify:** `VersionSkewReportingTests.WhenDynamicModuleImportFailsInWebKitOrFirefoxThenItIsVersionSkew`, `VersionSkewReportingTests.WhenWebKitModuleImportFailureIsOnlyInAdditionalInfoThenItIsVersionSkew` (plus the existing `VersionSkewReportingTests` cases). The retry path is exercised in a running app by forcing a dropped network and watching the module load on the cache-busted second attempt (no toast).
+- **Risk:** the retry adds one extra `import()` only in the failure case (rare) and a query-string variant of the same static file, which the service worker/static handler serves normally. Every `LogError` report whose message/exception/additional info contains any of the three engine wordings is downgraded to a breadcrumb + toast; other JS interop failures are unchanged, and `ImportModuleAsync` still returns `null` (after one retry) so components degrade as before.
+- **Files:** `CompanioNationPWA\JsInteropExtensions.cs`, `CompanioNationPWA\CompanioNationSignalRClient.cs`, `CompanioNationPWA.Tests\VersionSkewReportingTests.cs`.
+- **Commit:** pending
+
 ### Fixed - first load of a new build no longer shows a pointless refresh toast
 
 The connect handshake raised the "new version available — refresh" toast whenever the

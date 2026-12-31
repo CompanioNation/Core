@@ -2163,8 +2163,12 @@ namespace CompanioNationPWA
         /// <summary>
         /// True when the exception (or its inner chain) is a JS interop "missing member"
         /// failure ("The value 'window.X' is not a function", "Could not find 'X'") or a
-        /// failed dynamic module fetch ("Failed to fetch dynamically imported module"). These
-        /// are stale-asset (deploy-skew) or transient-fetch artifacts, not real errors.
+        /// failed dynamic module fetch. Each engine words a failed module fetch differently —
+        /// Chromium "Failed to fetch dynamically imported module", Firefox "error loading
+        /// dynamically imported module", WebKit (every iOS browser) "Importing a module script
+        /// failed" — the same three strings the shell's stale-boot guard uses in
+        /// wwwroot/index.html. These are stale-asset (deploy-skew) or transient-fetch
+        /// artifacts, not real errors.
         /// </summary>
         private static bool IsStaleAssetJsException(string? message, Exception? ex)
         {
@@ -2180,7 +2184,9 @@ namespace CompanioNationPWA
             if (string.IsNullOrWhiteSpace(text)) return false;
             return text.Contains("is not a function", StringComparison.Ordinal)
                 || text.Contains("Could not find '", StringComparison.Ordinal)
-                || text.Contains("Failed to fetch dynamically imported module", StringComparison.Ordinal);
+                || text.Contains("Failed to fetch dynamically imported module", StringComparison.Ordinal)
+                || text.Contains("error loading dynamically imported module", StringComparison.Ordinal)
+                || text.Contains("Importing a module script failed", StringComparison.Ordinal);
         }
 
         public async Task LogClientError(ClientErrorReport errorReport)

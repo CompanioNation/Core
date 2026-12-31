@@ -261,54 +261,54 @@ async function onFetch(event) {
     const requestURL = new URL(event.request.url);
     const cache = await caches.open(cacheName);
 
-    // Framework boot files must track the DEPLOYED build, never the cached one.
-    // Files like blazor.web.js / blazor.webassembly.js / dotnet.js and
-    // blazor.boot.json keep a STABLE filename across builds but lazily import()
-    // fingerprinted modules (e.g. _framework/resource-collection.<hash>.js) whose
-    // hash changes every build. A deploy wipes wwwroot, so a cache-first copy left
-    // over from the previous build points at modules the server no longer has: the
-    // runtime's dynamic import() 404s and boot dies (endless splash + the
-    // "unhandled error" bar). Serve these from the network first and fall back to
-    // the offline cache so offline support still works. The large immutable
-    // fingerprinted payloads (.wasm/.dll) stay cache-first for speed.
+    // Cache-first: serve the CACHED build so a returning user loads instantly, even
+    // right after a new version is deployed. The new build is fetched only after the
+    // user taps Refresh (which activates the waiting worker via skipWaiting) — this
+    // is the standard PWA update flow the "update available" toast exists for.
+    //
+    // These files (blazor.web.js / blazor.boot.json, pwa-install.js, /js/*.js) keep a
+    // STABLE filename across builds. Serving the cached copy keeps the whole previous
+    // build — its fingerprinted .wasm/.dll, satellite assemblies, and these scripts —
+    // mutually consistent, so it boots entirely from the offline cache and fast.
+    //
+    // Safety net: if a stale cached boot file references a fingerprinted module that
+    // is missing from the cache (a partial cache), the dynamic import() 404s; the
+    // shell's stale-boot guard in index.html then clears caches and reloads once to
+    // recover. Network is used only when this build's copy is not cached yet.
     const isFrameworkBootFile = requestURL.origin === self.origin
         && requestURL.pathname.indexOf('/_framework/') !== -1
         && /\.(js|json|dat|blat)$/i.test(requestURL.pathname);
 
     // Behavioral scripts at the wwwroot root (pwa-install.js) and under /js/ keep
-    // STABLE filenames across builds, but their functions are version-coupled to
-    // the deployed .NET assemblies (JS interop by name, e.g.
-    // window.getOrCreatePushSubscription). A cache-first stale copy makes the
-    // CURRENT assemblies call functions that no longer exist in the cached script
-    // ("The value 'window.X' is not a function") — a version-skew bug that every
-    // version check in the app is blind to because the script carries no version
-    // stamp. Serve these network-first too, with offline-cache fallback.
+    // STABLE filenames across builds. Cache-first keeps them consistent with the
+    // cached .NET build; a fresh copy is fetched only on cache miss (or after the
+    // user refreshes onto the new build).
     const isRootBehavioralScript = requestURL.origin === self.origin
         && (requestURL.pathname.endsWith('/pwa-install.js')
             || (requestURL.pathname.indexOf('/js/') !== -1
                 && requestURL.pathname.endsWith('.js')));
 
     if (isFrameworkBootFile || isRootBehavioralScript) {
+        const cachedFramework = await cache.match(event.request);
+        if (cachedFramework) {
+            console.info('Cache hit (framework/boot script):', requestURL.pathname);
+            return cachedFramework;
+        }
+
         try {
             const fresh = await fetch(event.request, { cache: 'no-cache' });
             if (fresh && fresh.ok) {
                 cacheNetworkResponse(cache, event.request, fresh.clone()).catch(cacheError => {
-                    console.error('Failed to cache fresh framework boot file:', cacheError);
+                    console.error('Failed to cache framework boot file:', cacheError);
                 });
-                console.info('Framework/boot script from network:', requestURL.pathname);
+                console.info('Framework/boot script from network (cache miss):', requestURL.pathname);
                 return fresh;
             }
             console.warn('Framework/boot script network response not ok:', requestURL.pathname, fresh && fresh.status);
         } catch (networkError) {
-            console.warn('Framework/boot script network fetch failed; falling back to cache:', requestURL.pathname, networkError);
+            console.warn('Framework/boot script network fetch failed:', requestURL.pathname, networkError);
         }
-
-        const cachedFramework = await cache.match(event.request);
-        if (cachedFramework) {
-            console.info('Cache hit (framework boot fallback):', requestURL.pathname);
-            return cachedFramework;
-        }
-        // No network and nothing cached — fall through to the shared handling below.
+        // Nothing cached and the network failed — fall through to the shared handling below.
     }
 
     // Determine if the request should serve index.html.

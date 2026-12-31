@@ -192,9 +192,13 @@ async function main() {
         const scriptUrl = new URL(script.url, origin).href;
         const cssUrl = new URL('app.css', origin).href;
         responses.set(scriptUrl, rawResponse('NEW DEPLOYMENT'));
-        assert.equal((await w.fetchEvent(script.url)).body, 'NEW DEPLOYMENT', w.warnings.map(x => x.map(String).join(' ')).join('; '));
+        // Cache-first: a cached stable-named script (pwa-install.js / framework boot file)
+        // is served as-is, so a new deployment does not re-download it until the user
+        // chooses Refresh (which activates the waiting worker). This keeps the previous
+        // build mutually consistent and fast.
+        assert.equal((await w.fetchEvent(script.url)).body, bodyFor(script.url), w.warnings.map(x => x.map(String).join(' ')).join('; '));
         await new Promise(resolve => setImmediate(resolve));
-        check('network-first mismatches do not overwrite verified cache entries', () => {
+        check('cache-first serves the cached copy of a stable-named script', () => {
             assert.equal(cache.get(scriptUrl).body, bodyFor(script.url));
         });
         cache.delete(cssUrl);
