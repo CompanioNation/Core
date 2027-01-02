@@ -90,10 +90,16 @@ BEGIN
 		COALESCE(n.admin1_name, '') AS admin1_name,
 		COALESCE(n.country_name, '') AS country_name
 	FROM #nearby n
+	-- Deterministic per-city variation (SEO): empty cities clustered together would
+	-- otherwise all fall back to the same nearest-20 companions, producing near-identical
+	-- pages. Shuffle the candidate set with a seed derived from the origin city so each
+	-- empty city shows a distinct, stable sample. The seed is the city id (not the page
+	-- number), so ?page=N pagination stays consistent. Known-coordinate companions still
+	-- lead; ranking/badge score then break any hash ties.
 	ORDER BY
 		CASE WHEN n.distance_sq IS NULL THEN 1 ELSE 0 END ASC,
-		n.distance_sq ASC,
+		CHECKSUM(CAST(n.user_id AS INT), @geonameid) DESC,
 		(n.ranking + n.seo_clicks + n.badge_score) DESC,
-		n.user_id ASC
+		n.user_id DESC
 	OFFSET @offset ROWS FETCH NEXT @page_size ROWS ONLY;
 END

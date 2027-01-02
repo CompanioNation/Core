@@ -55,6 +55,13 @@ BEGIN
           SELECT 1 FROM cn_images i
           WHERE i.user_id = u.user_id AND i.image_visible = 1
       )
-    ORDER BY (u.ranking + u.seo_clicks + bs.badge_score) DESC, u.average_rating DESC
+    -- Deterministic per-city tiebreak: ranking still leads, but equal-ranked profiles
+    -- present in a different, stable order per city so browse pages never look
+    -- machine-identical. The seed is the city id (not the page number), so pagination
+    -- stays consistent across ?page=N.
+    ORDER BY (u.ranking + u.seo_clicks + bs.badge_score) DESC,
+             u.average_rating DESC,
+             CHECKSUM(CAST(u.user_id AS INT), @geonameid) DESC,
+             u.user_id DESC
     OFFSET @offset ROWS FETCH NEXT @page_size ROWS ONLY;
 END

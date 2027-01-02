@@ -6469,7 +6469,8 @@ namespace CompanioNationAPI
         // =============================================
 
         /// <summary>
-        /// Returns countries that have at least one searchable profile with a visible photo.
+        /// Returns every country that has cities, with the count of searchable profiles that
+        /// have a visible photo (0 when nobody is there yet).
         /// </summary>
         public async Task<ResponseWrapper<List<BrowseCountry>>> BrowseCountriesAsync()
         {
@@ -6507,7 +6508,8 @@ namespace CompanioNationAPI
         }
 
         /// <summary>
-        /// Returns provinces/states within a country that have searchable profiles.
+        /// Returns every province/state within a country that has cities, with the count of
+        /// searchable profiles (0 when nobody is there yet).
         /// </summary>
         public async Task<ResponseWrapper<List<BrowseProvince>>> BrowseProvincesAsync(string countryCode)
         {
@@ -6546,7 +6548,8 @@ namespace CompanioNationAPI
         }
 
         /// <summary>
-        /// Returns cities within a province that have searchable profiles.
+        /// Returns every city within a province, with the count of searchable profiles
+        /// (0 when nobody is there yet) so empty cities link to the nearby fallback.
         /// </summary>
         public async Task<ResponseWrapper<List<BrowseCity>>> BrowseCitiesAsync(string countryCode, string admin1Code)
         {

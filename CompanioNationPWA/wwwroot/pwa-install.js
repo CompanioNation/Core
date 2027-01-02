@@ -448,6 +448,12 @@ window.cnNotificationSettingsPlatform = function () {
 
     try {
         if (document.referrer && document.referrer.indexOf('android-app://') === 0) {
+            // The TWA referrer is only sent on the first navigation of the tab. Remember
+            // it for this tab/session so a reload keeps detecting the TWA shell.
+            try { window.sessionStorage.setItem('cn_is_twa', '1'); } catch (e2) { /* ignore */ }
+            return 'android_twa';
+        }
+        if (window.sessionStorage && window.sessionStorage.getItem('cn_is_twa') === '1') {
             return 'android_twa';
         }
     } catch (e) { /* fall through */ }
@@ -455,35 +461,50 @@ window.cnNotificationSettingsPlatform = function () {
     return 'web';
 };
 
-// Opens the OS notification settings for the native wrappers. Returns true when a
-// deep link was dispatched; returns false on the web, where no browser settings
-// page can be opened from script (see cnNotificationSettingsPlatform).
+// Opens the OS notification settings for the native wrappers. Runs SYNCHRONOUSLY in the
+// button click so the Android TWA custom-scheme navigation keeps its user activation.
+// ALWAYS returns a result object ({ ok, platform, reason? }) and reports a failure back to
+// the Settings page (through cnSettingsDotNet) so a click never silently does nothing.
 window.cnOpenNotificationSettings = function () {
     var platform = window.cnNotificationSettingsPlatform();
 
+    var result;
     if (platform === 'ios') {
         try {
             if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers['open-notification-settings']) {
                 window.webkit.messageHandlers['open-notification-settings'].postMessage(null);
-                return true;
+                result = { ok: true, platform: platform };
+            } else {
+                result = { ok: false, platform: platform, reason: 'missing-native-handler' };
+            }
+        } catch (e) {
+            result = { ok: false, platform: platform, reason: String(e) };
+        }
+    } else if (platform === 'android_twa') {
+        try {
+            // Trusted Web Activities block intent:// navigations ("Navigation is blocked"),
+            // so the hand-off goes through the wrapper's own activity declared for the
+            // companionation:// custom scheme (see OpenNotificationSettingsActivity).
+            location.href = 'companionation://open-notification-settings';
+            result = { ok: true, platform: platform };
+        } catch (e) {
+            result = { ok: false, platform: platform, reason: String(e) };
+        }
+    } else {
+        result = { ok: false, platform: 'web', reason: 'web-cannot-open-settings' };
+    }
+
+    // On a failed hand-off, tell the Settings page so it can show instructions and log the
+    // error. Fire-and-forget: this must never throw back into the click handler.
+    if (!result.ok) {
+        try {
+            if (window.cnSettingsDotNet && window.cnSettingsDotNet.invokeMethodAsync) {
+                window.cnSettingsDotNet.invokeMethodAsync('OnOpenNotificationSettingsFailed', result.platform, result.reason || '');
             }
         } catch (e) { /* ignore */ }
-        return false;
     }
 
-    if (platform === 'android_twa') {
-        try {
-            // APP_NOTIFICATION_SETTINGS is handled by the system Settings app, so the
-            // intent must NOT set a target package; the app package is passed as the
-            // EXTRA_APP_PACKAGE string extra (S.) instead. The previous `package=` form
-            // resolved against com.companionation.app, which has no such activity, so the
-            // intent silently did nothing.
-            location.href = 'intent://#Intent;action=android.settings.APP_NOTIFICATION_SETTINGS;S.android.provider.extra.APP_PACKAGE=com.companionation.app;end';
-            return true;
-        } catch (e) { /* ignore */ }
-    }
-
-    return false;
+    return result;
 };
 
 // Re-reads the push state when the app returns to the foreground (e.g. after the

@@ -376,4 +376,7 @@
   <data name="Settings_NotificationsDeniedHelpIos" xml:space="preserve">
     <value>Permite las notificaciones para CompanioNation en la app Ajustes de tu dispositivo y luego vuelve a la app.</value>
   </data>
+  <data name="Settings_NotificationsOpenSettingsFailed" xml:space="preserve">
+    <value>No pudimos abrir la configuración de notificaciones automáticamente. Abre la app Ajustes de tu dispositivo, busca CompanioNation y permite las notificaciones allí.</value>
+  </data>
 </root>

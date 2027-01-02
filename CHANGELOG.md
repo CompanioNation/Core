@@ -44,6 +44,24 @@ Rules:
 
 ## Unreleased
 
+### Fixed - "Open notification settings" can no longer silently do nothing
+
+The Android TWA branch of `window.cnOpenNotificationSettings` navigated to an `intent://` URL, which a Trusted Web Activity blocks ("Navigation is blocked"), so the button silently did nothing. The hand-off now uses the wrapper's own custom scheme (`companionation://open-notification-settings`), handled by the new `OpenNotificationSettingsActivity` in the Bubblewrap app (declared in the Android manifest and re-applied on every build by `Ensure-NotificationSettingsHandler` in both Bubblewrap build scripts so it survives project regeneration). The hand-off runs synchronously in the button `onclick` so the TWA custom-scheme navigation keeps its user activation (an async Blazor round-trip can drop the gesture). The TWA referrer is remembered in `sessionStorage` so a reload inside the TWA keeps the TWA detection. `window.cnOpenNotificationSettings` always returns `{ ok, platform, reason? }` and reports a failure back through `cnSettingsDotNet` to a `[JSInvokable]` handler that shows the localized fallback instructions (`Settings_NotificationsOpenSettingsFailed`, all six cultures) and logs a client error through `SignalRClient.LogError` — a click never silently does nothing. The web shell keeps showing the browser instructions instead of a dead button. Supersedes the TWA intent part of "notification settings link on web, Android TWA and iOS" below. The Bubblewrap version was bumped to 16 (a new Play upload is required for the custom-scheme handler to exist on devices).
+
+- **Verify:** `node CompanioNationPWA.Tests/Js/notification-settings.test.js` (22 checks); Services UI test `settings.spec.ts` "denied notifications on the web show browser instructions instead of a dead button"; `gradlew :app:assembleRelease` produces a version-16 APK whose binary manifest and dex contain `OpenNotificationSettingsActivity` with the `companionation://open-notification-settings` VIEW/BROWSABLE filter; on a rebuilt Android app, Settings -> Open notification settings opens the app's notification settings.
+- **Risk:** the Settings notifications section and the Bubblewrap Android manifest/activity. The TWA hand-off needs a new Android build installed; until then the old app has no handler for the custom scheme.
+- **Files:** `CompanioNationPWA\wwwroot\pwa-install.js`, `CompanioNationPWA\Pages\Settings.razor`, `CompanioNationPWA\Resources\Pages\Settings*.resx`, `CompanioNationPWA.Tests\Js\notification-settings.test.js`, `Bubblewrap\app\src\main\java\com\companionation\app\OpenNotificationSettingsActivity.java`, `Bubblewrap\app\src\main\AndroidManifest.xml`, `Bubblewrap\Staging\app\src\main\...`, `Bubblewrap\BUILD-ANDROID-APP.ps1`, `Bubblewrap\BUILD-ANDROID-APP-STAGING.ps1`; Services `UiTests\app-tests\settings.spec.ts`.
+- **Commit:** pending
+
+### Database - browse lists include places with no companions (DACPAC changed)
+
+`cn_browse_countries`, `cn_browse_provinces` and `cn_browse_cities` now list every country, region and city from `cn_geonames_*` with a `profile_count` (0 when nobody is there) instead of only places that already have a searchable profile. Without this the browse hierarchy never linked to an empty city, so the nearby-companions fallback on `/s/browse/{country}/{admin1}/{geonameid}` was unreachable from browsing. Cities are ordered by companion count desc, then population desc, then name; regions and countries stay alphabetical. The result shape is unchanged, so an older schema simply keeps the old behaviour during the swap window (no version gate needed). Expand-only: no existing object changed. DACPAC changed; staging must be republished before the empty-city links appear. See the Services changelog entry for the UI test changes.
+
+- `Verify:` build `Core\CompanioNationDB\CompanioNationDB.csproj` (publishes to LocalDB); `EXEC cn_browse_cities 'NL', '07'` returns all 167 North Holland cities (Amsterdam with `profile_count = 1` first, then cities with 0); Services UI test `public-pages.spec.ts` "an empty city page falls back to companions nearby" (asserts `/s/browse/US/AZ/` lists Phoenix with 0 companions) and "browse country, province, city and profile pages render server-side and missing pages are handled" (asserts Los Angeles is listed with 0 companions).
+- `Risk:` the browse list pages and their 15-minute in-memory cache; large regions (e.g. England, 4,622 cities) now render a much longer city list. Profile eligibility is unchanged.
+- `Files:` `CompanioNationDB\dbo\Stored Procedures\cn_browse_countries.sql`, `CompanioNationDB\dbo\Stored Procedures\cn_browse_provinces.sql`, `CompanioNationDB\dbo\Stored Procedures\cn_browse_cities.sql`.
+- `Commit:` pending
+
 ### Changed - service worker serves the cached build until the user taps Refresh
 
 `service-worker.published.js` served framework boot files (`blazor.web.js` / `blazor.boot.json`)

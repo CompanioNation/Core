@@ -376,4 +376,7 @@
   <data name="Settings_NotificationsDeniedHelpIos" xml:space="preserve">
     <value>请在设备的“设置”应用中允许 CompanioNation 的通知，然后返回应用。</value>
   </data>
+  <data name="Settings_NotificationsOpenSettingsFailed" xml:space="preserve">
+    <value>无法自动打开通知设置。请打开设备的“设置”应用，找到 CompanioNation 并允许通知。</value>
+  </data>
 </root>
